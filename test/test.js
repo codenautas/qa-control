@@ -1936,7 +1936,7 @@ describe('qa-control typescript_eslint rule', function(){
     });
 });
 
-describe('qa-control --codes and --silence-all', function(){
+describe('qa-control --codes and --add-to-silenced', function(){
     var localBase = Path.join(__dirname, '..', 'local-test-fix-mode');
     function prepare(name, base){
         var tempDir = Path.join(localBase, name);
@@ -2040,14 +2040,14 @@ describe('qa-control --codes and --silence-all', function(){
             });
         });
     });
-    describe('--silence-all', function(){
+    describe('--add-to-silenced', function(){
         it('adds active warnings with their params to qa-control.silenced creating the array', function(){
-            var tempDir = prepare('silence-all-lodash', 'stable-project-v0.3.0');
+            var tempDir = prepare('add-to-silenced-lodash', 'stable-project-v0.3.0');
             var pkgPath = Path.join(tempDir, 'package.json');
             var pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
             pkg.dependencies['lodash'] = '4.17.1';
             fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
-            return qaControl.controlProject(tempDir, {silenceAll:true}).then(function(){
+            return qaControl.controlProject(tempDir, {addToSilenced:true}).then(function(){
                 var after = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
                 expect(after['qa-control'].silenced).to.eql([['non_recomended_dependency_1_in_package_json', 'lodash']]);
                 // una corrida normal posterior ya no debe reportar el warning silenciado
@@ -2058,9 +2058,9 @@ describe('qa-control --codes and --silence-all', function(){
             });
         });
         it('excludes the cant_continue and bailing meta warnings', function(){
-            var tempDir = prepare('silence-all-meta', 'stable-project-v0.3.0');
+            var tempDir = prepare('add-to-silenced-meta', 'stable-project-v0.3.0');
             fs.removeSync(Path.join(tempDir, 'LICENSE'));
-            return qaControl.controlProject(tempDir, {silenceAll:true}).then(function(){
+            return qaControl.controlProject(tempDir, {addToSilenced:true}).then(function(){
                 var silenced = JSON.parse(fs.readFileSync(Path.join(tempDir, 'package.json'), 'utf8'))['qa-control'].silenced || [];
                 expect(silenced.map(function(entry){ return JSON.stringify(entry); })).to.contain(JSON.stringify(['lack_of_mandatory_file_1', 'LICENSE']));
                 expect(silenced.indexOf('cant_continue')).to.be(-1);

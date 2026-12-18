@@ -146,7 +146,7 @@ Reglas que dependen de estos ejes:
   - un array `[nombre, param1, ...]`: lo suprime solo cuando los parámetros coinciden con los primeros del warning.
 - Cada warning suprimido se filtra del resultado (no se reporta), pero la regla igual se evalúa.
 - Ejemplo: el propio `qa-control` no puede tenerse a sí mismo en `devDependencies`, así que silencia `lack_of_qa_control_in_dev_dependencies`.
-- `--silence-all` agrega los warnings activos: los que tienen parámetros en la forma `[nombre, params...]`.
+- `--add-to-silenced` agrega los warnings activos: los que tienen parámetros en la forma `[nombre, params...]`.
 
 ```json
 "silenced": ["lack_of_qa_control_in_dev_dependencies", ["unexpected_workflow_file_1", "deploy.yml"]]

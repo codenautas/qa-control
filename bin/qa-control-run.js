@@ -17,7 +17,7 @@ program
     .option('-f, --fix', 'Fix files whose content differs from the expected one')
     .option('--deletes [mode]', 'With --fix, whether to delete files that must not exist: yes, no or ask', 'ask')
     .option('--codes', 'Prefix each warning with its internal code (usable in qa-control.silenced)')
-    .option('--silence-all', 'Add every active warning code to qa-control.silenced in package.json')
+    .option('--add-to-silenced', 'Add every active warning code to qa-control.silenced in package.json')
     .option('--repo-is <owner_or_org/repo>', 'Expected GitHub repository (owner_or_org/repo)')
     .parse(process.argv);
 
@@ -40,7 +40,7 @@ params.bail = opts.bail || false;
 params.fix = opts.fix || false;
 params.deletes = opts.deletes;
 params.codes = opts.codes || false;
-params.silenceAll = opts.silenceAll || false;
+params.addToSilenced = opts.addToSilenced || false;
 params.repoIs = opts.repoIs || process.env.GITHUB_REPOSITORY || null;
 // console.log(opts); process.exit(0);
 // console.log(params); process.exit(0);
@@ -55,5 +55,6 @@ function printErr(err) {
 qaControl.main(params).then(function(warnStr){
     if(! params.listLangs) {
         process.stderr.write(msgs.msg_done+(""===warnStr ? ' '+msgs.msg_nowarns:'')+'!');
+        if(""!==warnStr) { process.exitCode = 1; }
     }
-}).catch(function(err){ printErr(err); });
+}).catch(function(err){ printErr(err); process.exitCode = 1; });

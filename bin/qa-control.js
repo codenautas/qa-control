@@ -629,14 +629,14 @@ qaControl.stringizeWarnings = function stringizeWarnings(warns, lang) {
  * @param {ProjectInfo} info
  * @param {Warning[]} warns
  */
-qaControl.silenceAll = function silenceAll(info, warns){
+qaControl.addToSilenced = function addToSilenced(info, warns){
     if(!info.packageJson || !info.files['package.json']) {
-        console.log('SILENCE-ALL: no package.json to update');
+        console.log('ADD-TO-SILENCED: no package.json to update');
         return;
     }
     var qac = info.packageJson['qa-control'];
     if(!qac) {
-        console.log('SILENCE-ALL: no "qa-control" section in package.json');
+        console.log('ADD-TO-SILENCED: no "qa-control" section in package.json');
         return;
     }
     var current = qac.silenced || [];
@@ -650,7 +650,7 @@ qaControl.silenceAll = function silenceAll(info, warns){
         }
     });
     if(!added.length) {
-        console.log('SILENCE-ALL: nothing to silence');
+        console.log('ADD-TO-SILENCED: nothing to silence');
         return;
     }
     qac.silenced = current.concat(added);
@@ -737,18 +737,18 @@ qaControl.controlProject=function controlProject(projectDir, opts){
     }
     return Promise.resolve().then(detect).then(function(first){
         if(!qaControl.fixMode) {
-            if(opts && opts.silenceAll) { qaControl.silenceAll(first.info, first.warns); }
+            if(opts && opts.addToSilenced) { qaControl.addToSilenced(first.info, first.warns); }
             return first.warns;
         }
         return qaControl.applyFixes(first.info, first.warns).then(function(fixedCount){
             if(!fixedCount) {
-                if(opts && opts.silenceAll) { qaControl.silenceAll(first.info, first.warns); }
+                if(opts && opts.addToSilenced) { qaControl.addToSilenced(first.info, first.warns); }
                 return first.warns;
             }
             var cmsgs = qaControl.cmdMsgs[qaControl.lang];
             console.log(fixedCount, cmsgs.msg_fixed_issues);
             return detect().then(function(second){
-                if(opts && opts.silenceAll) { qaControl.silenceAll(second.info, second.warns); }
+                if(opts && opts.addToSilenced) { qaControl.addToSilenced(second.info, second.warns); }
                 return second.warns;
             });
         });
