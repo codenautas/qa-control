@@ -289,6 +289,11 @@ module.exports = function(qaControl){
                     "cmd-tool": {},
                     web: {}
                 }
+            },
+            cucardas: {
+                values: {
+                    all: {}
+                }
             }
         },
         files:{
@@ -549,7 +554,7 @@ module.exports = function(qaControl){
                             var sectionDef=sections[sectionName];
                             if(sectionDef.mandatory && !(sectionName in qaControlSection)){
                                 warns.push({warning:'lack_of_mandatory_section_1',params:[sectionName], scoring:{mandatories:1}});
-                            }else{
+                            }else if(sectionName in qaControlSection){
                                 var observedValue=qaControlSection[sectionName];
                                 if(sectionDef.values && !(observedValue in sectionDef.values)){
                                     warns.push({warning:'invalid_value_1_in_parameter_2_valid_values_3',params:[observedValue,sectionName,Object.keys(sectionDef.values).join(', ')], scoring:{warnings:1}});
@@ -714,6 +719,31 @@ module.exports = function(qaControl){
                         }
                         if((warns.length && !qaControl.fixMode) || qaControl.cucardas_always) {
                             fs.writeFile(Path.normalize(info.projectDir+'/cucardas.log'), qaControl.generateCucardas(cucardas, info.packageJson));
+                        }
+                        return warns;
+                    }
+                }]
+            },
+            qa_control_md:{
+                checks:[{
+                    warnings:function(info){
+                        if(info.packageJson['qa-control']?.cucardas !== 'all') { return []; }
+                        var generated = qaControl.generateQaControlMd(info.projectDir, info.packageJson);
+                        var warns = generated.notInstalled.map(function(name){
+                            return {warning:'qa_control_md_dependency_1_not_installed', params:[name], scoring:{dependencies:1}};
+                        });
+                        /** @type {WarningFix} */
+                        var fix = {action:'write', path:Path.join(info.projectDir, 'qa-control.md'), content:generated.content, fixAlways:true};
+                        var current = info.files['qa-control.md'];
+                        if(!current) {
+                            warns.push(qaControl.withFix({warning:'lack_of_qa_control_md', scoring:{conventions:1}}, fix));
+                        } else if(!qaControl.compareContent(current.content, generated.content, 'qa_control_md_differs', 'qa-control.md')) {
+                            warns.push(qaControl.withFix({warning:'qa_control_md_differs', scoring:{conventions:1}}, fix));
+                        }
+                        var mainDocName = qaControl.mainDoc(info.packageJson);
+                        var mainDoc = info.files[mainDocName];
+                        if(mainDoc && mainDoc.content != null && !/\]\((\.\/)?qa-control\.md(#[^)]*)?\)/.test(mainDoc.content)) {
+                            warns.push({warning:'lack_of_link_to_qa_control_md_in_1', params:[mainDocName], scoring:{conventions:1}});
                         }
                         return warns;
                     }

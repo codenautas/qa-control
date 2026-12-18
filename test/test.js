@@ -994,6 +994,10 @@ describe('qa-control main', function(){
                                       +'la cucarda "param1" tiene formato incorrecto\n'
                                       +'la cucarda "param1" no debe usarse en README.md\n'
                                       +'el bloque de cucardas difiere del esperado (orden, líneas sobrantes o formato)\n'
+                                      +'falta el archivo qa-control.md\n'
+                                      +'qa-control.md difiere del generado a partir de las dependencias instaladas\n'
+                                      +'la dependencia "param1" no está instalada en node_modules\n'
+                                      +'falta un link a qa-control.md en param1\n'
                                       +'falta la linea obligatoria param1 en el archivo param2\n'
                                       +'param1 no respeta la custombre param2\n'
                                       +'packageJson.repository no tiene el formato /{[-a-zA-Z0-9_.]+}/[-a-zA-Z0-9_.]+/\n'
@@ -1053,6 +1057,10 @@ describe('qa-control main', function(){
                                        +'the cucarda "param1" has a wrong format\n'
                                        +'the cucarda "param1" must not be used in README.md\n'
                                        +'the cucardas block differs from the expected one (order, extra lines or format)\n'
+                                       +'lack of qa-control.md file\n'
+                                       +'qa-control.md differs from the one generated from the installed dependencies\n'
+                                       +'the dependency "param1" is not installed in node_modules\n'
+                                       +'lack of a link to qa-control.md in param1\n'
                                        +'lack of mandatory line param1 in file param2\n'
                                        +'param1 does not match the custom param2\n'
                                        +'normal Promise(s) used in "param1"\n'
@@ -1466,6 +1474,132 @@ describe('qa-control --fix', function(){
                     expect(fs.existsSync(Path.join(tempDir, fileName))).to.be(false);
                 });
                 expect(obsoleteReported(warnings)).to.eql([]);
+            });
+        });
+    });
+    describe('qa-control.md (qa-control.cucardas)', function(){
+        var qaBadge = function(name){
+            return '[![qa-control](https://github.com/codenautas/'+name+'/actions/workflows/qa-control.yml/badge.svg)](https://github.com/codenautas/'+name+'/actions/workflows/qa-control.yml)';
+        };
+        var npmBadge = '[![npm-version](https://img.shields.io/npm/v/with-qa.svg)](https://npmjs.org/package/with-qa)';
+        function installPackage(dir, packageJson, readme){
+            fs.outputFileSync(Path.join(dir, 'package.json'), JSON.stringify(packageJson, null, 2), 'utf8');
+            if(readme != null) { fs.outputFileSync(Path.join(dir, 'README.md'), readme, 'utf8'); }
+        }
+        // with-qa (directa, con bloque de cucardas) -> deep-qa (anidada en with-qa)
+        // plain (directa, sin qa-control, cucardas sin bloque) -> via-plain (sin cucardas) -> other-qa (instalada arriba)
+        // missing (directa, no instalada)
+        function prepare(name, changePkg, withoutLink){
+            var tempDir = prepareWithWorkflows(name, function(pkg){
+                pkg['qa-control'].cucardas = 'all';
+                pkg.dependencies = {'with-qa':'^1.0.0', 'plain':'^1.0.0', 'missing':'^1.0.0'};
+                if(changePkg) { changePkg(pkg); }
+            });
+            if(!withoutLink) {
+                fs.appendFileSync(Path.join(tempDir, 'LEEME.md'), '\n[qa-control](qa-control.md)\n', 'utf8');
+            }
+            var modules = Path.join(tempDir, 'node_modules');
+            installPackage(Path.join(modules, 'with-qa'),
+                {name:'with-qa', version:'1.0.0', repository:'codenautas/with-qa', dependencies:{'deep-qa':'^1.0.0'}},
+                '# with-qa\n\n<!-- cucardas -->\n'+npmBadge+'\n'+qaBadge('with-qa')+'\n\n[![other](https://x/o.svg)](https://x/o)\n');
+            installPackage(Path.join(modules, 'with-qa', 'node_modules', 'deep-qa'),
+                {name:'deep-qa', version:'1.0.0', repository:{url:'git+https://github.com/codenautas/deep-qa.git'}},
+                qaBadge('deep-qa')+'\n');
+            installPackage(Path.join(modules, 'plain'),
+                {name:'plain', version:'1.0.0', repository:{url:'git+https://gitlab.com/someone/plain.git'}, dependencies:{'via-plain':'^1.0.0'}},
+                '# plain\n\nIntro text.\n\n[![a](https://x/a.svg)](https://x/a) [![b](https://x/b.svg)](https://x/b)\n[![c](https://x/c.svg)](https://x/c)\n\nMore text [![later](https://x/l.svg)](https://x/l)\n');
+            installPackage(Path.join(modules, 'via-plain'),
+                {name:'via-plain', version:'1.0.0', dependencies:{'other-qa':'^1.0.0'}},
+                '# via-plain\n');
+            installPackage(Path.join(modules, 'other-qa'),
+                {name:'other-qa', version:'1.0.0', repository:'codenautas/other-qa'},
+                '# other-qa\n\n'+qaBadge('other-qa')+'\n');
+            return tempDir;
+        }
+        var expectedContent = '# qa-control\n'
+            +'\n## Dependencies under qa-control\n\n| package | badges |\n|---|---|\n'
+            +'| [deep-qa](https://github.com/codenautas/deep-qa) | '+qaBadge('deep-qa')+' |\n'
+            +'| [other-qa](https://github.com/codenautas/other-qa) | '+qaBadge('other-qa')+' |\n'
+            +'| [with-qa](https://github.com/codenautas/with-qa) | '+npmBadge+' '+qaBadge('with-qa')+' |\n'
+            +'\n## Direct dependencies out of qa-control\n\n| package | badges |\n|---|---|\n'
+            +'| [plain](https://gitlab.com/someone/plain) | [![a](https://x/a.svg)](https://x/a) [![b](https://x/b.svg)](https://x/b) [![c](https://x/c.svg)](https://x/c) |\n';
+        function qaControlMdWarnings(warnings){
+            return stripScoring(warnings.filter(function(w){ return /qa_control_md/.test(w.warning); }));
+        }
+        afterEach(function(){
+            qaControl.fixMode = false;
+        });
+        it('generates the content from the installed dependencies', function(){
+            var tempDir = prepare('qa-control-md-generate');
+            var packageJson = fs.readJsonSync(Path.join(tempDir, 'package.json'));
+            var generated = qaControl.generateQaControlMd(tempDir, packageJson);
+            expect(generated.content).to.eql(expectedContent);
+            expect(generated.notInstalled).to.eql(['missing']);
+        });
+        it('a run without --fix writes qa-control.md and reports the dependencies not installed', function(){
+            var tempDir = prepare('qa-control-md-write');
+            return qaControl.controlProject(tempDir, {}).then(function(warnings){
+                expect(fs.readFileSync(Path.join(tempDir, 'qa-control.md'), 'utf8')).to.eql(qaControl.fixEOL(expectedContent));
+                expect(qaControlMdWarnings(warnings)).to.eql([{warning:'qa_control_md_dependency_1_not_installed', params:['missing']}]);
+            });
+        });
+        it('with noQaControlMd does not write qa-control.md and reports it', function(){
+            var tempDir = prepare('qa-control-md-no-write');
+            return qaControl.controlProject(tempDir, {noQaControlMd:true}).then(function(warnings){
+                expect(fs.existsSync(Path.join(tempDir, 'qa-control.md'))).to.be(false);
+                expect(qaControlMdWarnings(warnings)).to.eql([
+                    {warning:'qa_control_md_dependency_1_not_installed', params:['missing']},
+                    {warning:'lack_of_qa_control_md'}
+                ]);
+            });
+        });
+        it('with noQaControlMd does not write qa-control.md even with --fix', function(){
+            var tempDir = prepare('qa-control-md-no-write-fix');
+            return qaControl.controlProject(tempDir, {noQaControlMd:true, fix:true, deletes:'no'}).then(function(warnings){
+                expect(fs.existsSync(Path.join(tempDir, 'qa-control.md'))).to.be(false);
+                expect(qaControlMdWarnings(warnings)).to.eql([
+                    {warning:'qa_control_md_dependency_1_not_installed', params:['missing']},
+                    {warning:'lack_of_qa_control_md'}
+                ]);
+            });
+        });
+        it('reports a missing or outdated qa-control.md', function(){
+            var tempDir = prepare('qa-control-md-differs');
+            var rule = qaControl.definition.rules.qa_control_md.checks[0].warnings;
+            return qaControl.loadProject(tempDir).then(function(info){
+                expect(qaControlMdWarnings(rule(info))).to.eql([
+                    {warning:'qa_control_md_dependency_1_not_installed', params:['missing']},
+                    {warning:'lack_of_qa_control_md'}
+                ]);
+                fs.writeFileSync(Path.join(tempDir, 'qa-control.md'), '# qa-control\n', 'utf8');
+                return qaControl.loadProject(tempDir);
+            }).then(function(info){
+                expect(qaControlMdWarnings(rule(info))).to.eql([
+                    {warning:'qa_control_md_dependency_1_not_installed', params:['missing']},
+                    {warning:'qa_control_md_differs'}
+                ]);
+            });
+        });
+        it('reports the lack of a link to qa-control.md in the main doc', function(){
+            var tempDir = prepare('qa-control-md-without-link', null, true);
+            var rule = qaControl.definition.rules.qa_control_md.checks[0].warnings;
+            return qaControl.loadProject(tempDir).then(function(info){
+                expect(stripScoring(rule(info).filter(function(w){ return w.warning === 'lack_of_link_to_qa_control_md_in_1'; })))
+                    .to.eql([{warning:'lack_of_link_to_qa_control_md_in_1', params:['LEEME.md']}]);
+            });
+        });
+        it('does not generate qa-control.md without "cucardas": "all"', function(){
+            var tempDir = prepare('qa-control-md-off', function(pkg){ delete pkg['qa-control'].cucardas; });
+            return qaControl.controlProject(tempDir, {}).then(function(warnings){
+                expect(fs.existsSync(Path.join(tempDir, 'qa-control.md'))).to.be(false);
+                expect(qaControlMdWarnings(warnings)).to.eql([]);
+            });
+        });
+        it('rejects other values of "cucardas"', function(){
+            var tempDir = prepare('qa-control-md-invalid', function(pkg){ pkg['qa-control'].cucardas = 'some'; });
+            return qaControl.controlProject(tempDir, {}).then(function(warnings){
+                expect(stripScoring(warnings.filter(function(w){ return w.warning === 'invalid_value_1_in_parameter_2_valid_values_3'; })))
+                    .to.eql([{warning:'invalid_value_1_in_parameter_2_valid_values_3', params:['some', 'cucardas', 'all']}]);
             });
         });
     });
