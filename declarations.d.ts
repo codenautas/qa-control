@@ -4,7 +4,7 @@ declare module 'fs-extra';
 /** cómo reparar un warning. Lo arma la detección con lo que ya leyó/calculó y lo aplica applyFixes. */
 type WarningFix =
     {action:'copy', from:string, to:string} |
-    {action:'write', path:string, content:string, updateFile?:string, fixAlways?:boolean} |
+    {action:'write', path:string, content:string, updateFile?:string} |
     {action:'delete', path:string};
 
 interface Warning {
@@ -36,8 +36,6 @@ interface QAControlSection {
     /** un objeto equivale a "all" con los valores indicados sobrescritos en las secciones "with:" de los workflows */
     gha?: 'skip'|'all'|Record<string, string|number|boolean>
     sonar?: boolean;
-    /** "all": genera qa-control.md con las cucardas de las dependencias */
-    cucardas?: 'all';
     /** opciones de publicación. "private-source": el fuente es privado pero el paquete se publica igual */
     publish?: { 'private-source'?: boolean };
 }

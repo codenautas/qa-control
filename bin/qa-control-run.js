@@ -19,7 +19,7 @@ program
     .option('--codes', 'Prefix each warning with its internal code (usable in qa-control.silenced)')
     .option('--add-to-silenced', 'Add every active warning code to qa-control.silenced in package.json')
     .option('--repo-is <owner_or_org/repo>', 'Expected GitHub repository (owner_or_org/repo)')
-    .option('--in-ci', 'Running in CI: does not write qa-control.md, only reports whether it is missing or outdated')
+    .option('--in-ci', 'Running in CI')
     .parse(process.argv);
 
 var opts = program.opts();
@@ -42,7 +42,7 @@ params.fix = opts.fix || false;
 params.deletes = opts.deletes;
 params.codes = opts.codes || false;
 params.addToSilenced = opts.addToSilenced || false;
-params.noQaControlMd = opts.inCi || false;
+params.inCi = opts.inCi || false;
 params.repoIs = opts.repoIs || process.env.GITHUB_REPOSITORY || null;
 // console.log(opts); process.exit(0);
 // console.log(params); process.exit(0);

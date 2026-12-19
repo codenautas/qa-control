@@ -46,6 +46,9 @@
     "test-appveyor": true,
     "type": "web",
     "coverage": 100,
-    "gha": "skip"
+    "gha": "skip",
+    "silenced": [
+      "lack_of_node_modules"
+    ]
   }
 }

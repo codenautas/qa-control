@@ -82,9 +82,7 @@
     "silenced": [
       "lack_of_qa_control_in_dev_dependencies",
       "dot_file_1_in_files_section",
-      "invalid_files_section_in_package_json",
-      "lack_of_link_to_qa_control_md_in_1"
-    ],
-    "cucardas": "all"
+      "invalid_files_section_in_package_json"
+    ]
   }
 }

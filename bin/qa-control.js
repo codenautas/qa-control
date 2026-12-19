@@ -32,10 +32,8 @@ qaControl.msgs={
         wrong_format_in_cucarda_1: 'the cucarda "$1" has a wrong format',
         forbidden_cucarda_1: 'the cucarda "$1" must not be used in README.md',
         cucardas_block_differs: 'the cucardas block differs from the expected one (order, extra lines or format)',
-        lack_of_qa_control_md: 'lack of qa-control.md file',
-        qa_control_md_differs: 'qa-control.md differs from the one generated from the installed dependencies',
-        qa_control_md_dependency_1_not_installed: 'the dependency "$1" is not installed in node_modules',
-        lack_of_link_to_qa_control_md_in_1: 'lack of a link to qa-control.md in $1',
+        lack_of_node_modules: 'lack of node_modules: the dependencies are not installed',
+        dependency_1_not_installed: 'the dependency "$1" is not installed in node_modules',
         lack_of_mandatory_line_1_in_file_2: 'lack of mandatory line $1 in file $2',
         file_1_does_not_match_custom_2: '$1 does not match the custom $2',
         using_normal_promise_in_file_1: 'normal Promise(s) used in "$1"',
@@ -95,10 +93,8 @@ qaControl.msgs={
         wrong_format_in_cucarda_1: 'la cucarda "$1" tiene formato incorrecto',
         forbidden_cucarda_1: 'la cucarda "$1" no debe usarse en README.md',
         cucardas_block_differs: 'el bloque de cucardas difiere del esperado (orden, líneas sobrantes o formato)',
-        lack_of_qa_control_md: 'falta el archivo qa-control.md',
-        qa_control_md_differs: 'qa-control.md difiere del generado a partir de las dependencias instaladas',
-        qa_control_md_dependency_1_not_installed: 'la dependencia "$1" no está instalada en node_modules',
-        lack_of_link_to_qa_control_md_in_1: 'falta un link a qa-control.md en $1',
+        lack_of_node_modules: 'falta node_modules: las dependencias no están instaladas',
+        dependency_1_not_installed: 'la dependencia "$1" no está instalada en node_modules',
         lack_of_mandatory_line_1_in_file_2: 'falta la linea obligatoria $1 en el archivo $2',
         file_1_does_not_match_custom_2: '$1 no respeta la custombre $2',
         repository_name_not_found: 'packageJson.repository no tiene el formato /{[-a-zA-Z0-9_.]+}\/[-a-zA-Z0-9_.]+/',
@@ -282,6 +278,25 @@ qaControl.cucardasBlockRange = function cucardasBlockRange(lines) {
 // una cucarda es una imagen con link: [![texto](imagen)](destino)
 var cucardaPattern = '\\[!\\[[^\\]]*\\]\\([^)\\s]*\\)\\]\\([^)\\s]*\\)';
 
+/**
+ * @param {string} text
+ * @returns {string[]}
+ */
+function cucardasIn(text) {
+    return text.match(new RegExp(cucardaPattern, 'g')) || [];
+}
+
+// las cucardas del bloque de cucardas, o null si el documento no tiene el marcador
+/**
+ * @param {string} content
+ * @returns {string[]|null}
+ */
+qaControl.cucardasOfBlock = function cucardasOfBlock(content) {
+    var lines = content.split(/\r\n|\r|\n/);
+    var block = qaControl.cucardasBlockRange(lines);
+    return block ? cucardasIn(lines.slice(block.start+1, block.end).join('\n')) : null;
+};
+
 // las cucardas de un README: las del bloque de cucardas si lo tiene; si no, el primer grupo de cucardas
 // seguidas (separadas a lo sumo por espacios o saltos de línea)
 /**
@@ -289,12 +304,7 @@ var cucardaPattern = '\\[!\\[[^\\]]*\\]\\([^)\\s]*\\)\\]\\([^)\\s]*\\)';
  * @returns {string[]}
  */
 qaControl.cucardasOfReadme = function cucardasOfReadme(readme) {
-    var lines = readme.split(/\r\n|\r|\n/);
-    var block = qaControl.cucardasBlockRange(lines);
-    var group = block
-        ? lines.slice(block.start+1, block.end).join('\n')
-        : (new RegExp('(?:'+cucardaPattern+'\\s*)+').exec(readme) || [''])[0];
-    return group.match(new RegExp(cucardaPattern, 'g')) || [];
+    return qaControl.cucardasOfBlock(readme) ?? cucardasIn((new RegExp('(?:'+cucardaPattern+'\\s*)+').exec(readme) || [''])[0]);
 };
 
 /**
@@ -362,25 +372,35 @@ function qaControlMdSection(title, entries) {
     }).join('');
 }
 
-// arma qa-control.md recorriendo las dependencias instaladas (dependencies, no devDependencies) a cualquier
-// profundidad: en la primera sección van las que tienen la cucarda qa-control y en la segunda las directas que no
+qaControl.qaControlLocalMdName = 'qa-control-local.md';
+
+// en el CI, el workflow reemplaza este renglón por la tabla de resultados de los controles
+qaControl.resultsPlaceholder = '<!-- qa-control results -->';
+
+// arma qa-control-local.md: el nombre del proyecto con sus cucardas y las de sus dependencias instaladas
+// (dependencies, no devDependencies) a cualquier profundidad. En la primera sección van las que tienen la
+// cucarda qa-control y en la segunda las directas que no la tienen.
 /**
- * @param {string} projectDir
- * @param {PackageJson} packageJson
- * @returns {{content:string, notInstalled:string[]}}
+ * @param {ProjectInfo} info
+ * @returns {{content:string, notInstalled:string[], lackOfNodeModules:boolean}}
  */
-qaControl.generateQaControlMd = function generateQaControlMd(projectDir, packageJson) {
+qaControl.generateQaControlLocalMd = function generateQaControlLocalMd(info) {
+    var projectDir = info.projectDir;
+    var dependencies = Object.keys(info.packageJson.dependencies || {});
+    var mainDoc = info.files[qaControl.mainDoc(info.packageJson)];
+    var ownCucardas = mainDoc && mainDoc.content != null ? qaControl.cucardasOfBlock(mainDoc.content) || [] : [];
     /** @type {Record<string, QaControlMdEntry>} */
     var underQaControl = {};
     /** @type {Record<string, QaControlMdEntry>} */
     var directOutOfQaControl = {};
     /** @type {string[]} */
     var notInstalled = [];
+    var lackOfNodeModules = dependencies.length > 0 && !fs.existsSync(Path.join(projectDir, 'node_modules'));
     /** @type {Record<string, boolean>} */
     var visitedDirs = {};
     // recorrido a lo ancho: las directas se visitan antes que cualquier otra aparición del mismo paquete
     /** @type {{name:string, fromDir:string, direct:boolean}[]} */
-    var pending = Object.keys(packageJson.dependencies || {}).map(function(name){
+    var pending = lackOfNodeModules ? [] : dependencies.map(function(name){
         return {name:name, fromDir:projectDir, direct:true};
     });
     while(pending.length) {
@@ -406,11 +426,25 @@ qaControl.generateQaControlMd = function generateQaControlMd(projectDir, package
         }
     }
     return {
-        content: '# qa-control\n'
+        content: '# '+info.packageJson.name+'\n'
+            +(ownCucardas.length ? '\n'+ownCucardas.join(' ')+'\n' : '')
+            +'\n'+qaControl.resultsPlaceholder+'\n'
             +qaControlMdSection('Dependencies under qa-control', underQaControl)
             +qaControlMdSection('Direct dependencies out of qa-control', directOutOfQaControl),
-        notInstalled: notInstalled.sort()
+        notInstalled: notInstalled.sort(),
+        lackOfNodeModules: lackOfNodeModules
     };
+};
+
+// sin node_modules no se escribe: no hay de dónde tomar las cucardas de las dependencias
+/**
+ * @param {ProjectInfo} info
+ */
+qaControl.writeQaControlLocalMd = function writeQaControlLocalMd(info) {
+    if(!info.packageJson) { return; }
+    var generated = qaControl.generateQaControlLocalMd(info);
+    if(generated.lackOfNodeModules) { return; }
+    fs.writeFileSync(Path.join(info.projectDir, qaControl.qaControlLocalMdName), qaControl.fixEOL(generated.content), 'utf8');
 };
 
 qaControl.checkLintConfig = function checkLintConfig(info, lintConfigName, warnLackOf, requiredOptions, warnIncorrect, scoring) {
@@ -870,14 +904,6 @@ qaControl.computeQaControlKeyRemovalFix = function computeQaControlKeyRemovalFix
 // (releyendo el proyecto del disco) para informar lo que quedó pendiente. La corrección de un
 // problema puede destrabar reglas que se cortaron por cant_continue: esas se ven en la corrida
 // siguiente, por eso --fix puede necesitar correrse varias veces.
-/**
- * @param {Warning} warn
- * @returns {boolean}
- */
-function isFixAlways(warn) {
-    return !!warn.fix && warn.fix.action === 'write' && !!warn.fix.fixAlways;
-}
-
 qaControl.controlProject=function controlProject(projectDir, opts){
     qaControl.verbose = opts && opts.verbose;
     qaControl.fixMode = opts && opts.fix;
@@ -885,25 +911,22 @@ qaControl.controlProject=function controlProject(projectDir, opts){
     qaControl.cucardas_always = opts && opts.cucardas;
     qaControl.repoIs = (opts && opts.repoIs) || null;
     qaControl.deletes = (opts && opts.deletes) || 'ask';
+    /** @type {ProjectInfo|null} */
+    var lastInfo = null;
     function detect(){
         return qaControl.loadProject(projectDir).then(function(info){
+            lastInfo = info;
             return qaControl.controlInfo(info, opts).then(function(warns){
                 return {info:info, warns:warns};
             });
         });
     }
     return Promise.resolve().then(detect).then(function(first){
-        // noQaControlMd: las correcciones fixAlways no se aplican, tampoco con --fix
-        var alwaysFixed = opts && opts.noQaControlMd ? [] : first.warns.filter(isFixAlways);
         if(!qaControl.fixMode) {
-            return qaControl.applyFixes(first.info, alwaysFixed).then(function(){
-                var pending = first.warns.filter(function(warn){ return alwaysFixed.indexOf(warn) === -1; });
-                if(opts && opts.addToSilenced) { qaControl.addToSilenced(first.info, pending); }
-                return pending;
-            });
+            if(opts && opts.addToSilenced) { qaControl.addToSilenced(first.info, first.warns); }
+            return first.warns;
         }
-        var fixable = first.warns.filter(function(warn){ return !isFixAlways(warn) || alwaysFixed.indexOf(warn) !== -1; });
-        return qaControl.applyFixes(first.info, fixable).then(function(fixedCount){
+        return qaControl.applyFixes(first.info, first.warns).then(function(fixedCount){
             if(!fixedCount) {
                 if(opts && opts.addToSilenced) { qaControl.addToSilenced(first.info, first.warns); }
                 return first.warns;
@@ -915,6 +938,9 @@ qaControl.controlProject=function controlProject(projectDir, opts){
                 return second.warns;
             });
         });
+    }).then(function(warns){
+        if(lastInfo) { qaControl.writeQaControlLocalMd(lastInfo); }
+        return warns;
     });
 };
 
