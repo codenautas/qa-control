@@ -1567,6 +1567,25 @@ describe('qa-control --fix', function(){
                 expect(fs.existsSync(localMdPath(tempDir))).to.be(false);
             });
         });
+        it('reads the cucardas written with Markdown references', function(){
+            var readme = '# refs\n\n'
+                +'[![NPM Version][npm-version-image]][npm-url]\n'
+                +'[![CI](https://x/ci.svg)][ci-url]\n\n'
+                +'Text.\n\n'
+                +'[npm-version-image]: https://badgen.net/npm/v/refs\n'
+                +'[npm-url]: https://npmjs.org/package/refs\n'
+                +'[CI-URL]: <https://x/ci>\n';
+            expect(qaControl.cucardasOfReadme(readme)).to.eql([
+                '[![NPM Version](https://badgen.net/npm/v/refs)](https://npmjs.org/package/refs)',
+                '[![CI](https://x/ci.svg)](https://x/ci)'
+            ]);
+        });
+        it('leaves out a cucarda whose reference has no definition', function(){
+            var readme = '# refs\n\n'
+                +'[![NPM Version][npm-version-image]][npm-url]\n\n'
+                +'[npm-version-image]: https://badgen.net/npm/v/refs\n';
+            expect(qaControl.cucardasOfReadme(readme)).to.eql([]);
+        });
         it('a project without dependencies writes qa-control-local.md without node_modules', function(){
             var tempDir = prepare('local-md-without-dependencies', {dependencies:{}, withoutNodeModules:true});
             return qaControl.controlProject(tempDir, {}).then(function(warnings){

@@ -304,7 +304,50 @@ qaControl.cucardasOfBlock = function cucardasOfBlock(content) {
  * @returns {string[]}
  */
 qaControl.cucardasOfReadme = function cucardasOfReadme(readme) {
-    return qaControl.cucardasOfBlock(readme) ?? cucardasIn((new RegExp('(?:'+cucardaPattern+'\\s*)+').exec(readme) || [''])[0]);
+    var content = qaControl.inlineCucardaReferences(readme);
+    return qaControl.cucardasOfBlock(content) ?? cucardasIn((new RegExp('(?:'+cucardaPattern+'\\s*)+').exec(content) || [''])[0]);
+};
+
+// reescribe las cucardas que usan referencias de Markdown ([![texto][imagen]][link] con las definiciones
+// "[clave]: url" en otro lugar del documento) en la forma [![texto](imagen)](link). Las que tienen alguna
+// referencia sin definición quedan como están.
+/**
+ * @param {string} content
+ * @returns {string}
+ */
+qaControl.inlineCucardaReferences = function inlineCucardaReferences(content) {
+    /** @type {Record<string, string>} */
+    var definitions = {};
+    var definitionRegExp = /^ {0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?/gm;
+    var definition;
+    while((definition = definitionRegExp.exec(content)) !== null) {
+        var key = definition[1].trim().toLowerCase();
+        if(!(key in definitions)) { definitions[key] = definition[2]; }
+    }
+    /**
+     * @param {string|undefined} url
+     * @param {string|undefined} reference
+     * @returns {string|undefined}
+     */
+    function resolve(url, reference) {
+        return url ?? (reference ? definitions[reference.trim().toLowerCase()] : undefined);
+    }
+    return content.replace(/\[!\[([^\]]*)\](?:\(([^)\s]*)\)|\[([^\]]*)\])\](?:\(([^)\s]*)\)|\[([^\]]*)\])/g,
+        /**
+         * @param {string} cucarda
+         * @param {string} text
+         * @param {string|undefined} imageUrl
+         * @param {string|undefined} imageReference
+         * @param {string|undefined} linkUrl
+         * @param {string|undefined} linkReference
+         * @returns {string}
+         */
+        function(cucarda, text, imageUrl, imageReference, linkUrl, linkReference) {
+            var image = resolve(imageUrl, imageReference === '' ? text : imageReference);
+            var link = resolve(linkUrl, linkReference);
+            return image != null && link != null ? '[!['+text+']('+image+')]('+link+')' : cucarda;
+        }
+    );
 };
 
 /**
