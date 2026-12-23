@@ -275,15 +275,16 @@ qaControl.cucardasBlockRange = function cucardasBlockRange(lines) {
     return {start:start, end:end};
 };
 
-// una cucarda es una imagen con link: [![texto](imagen)](destino)
-var cucardaPattern = '\\[!\\[[^\\]]*\\]\\([^)\\s]*\\)\\]\\([^)\\s]*\\)';
+// una cucarda es una imagen con link: [![texto](imagen)](destino), donde la dirección de la imagen es la de
+// una cucarda (svg, "badge", shields.io o badgen.net) y no, por ejemplo, la de un logo
+var cucardaPattern = '\\[!\\[[^\\]]*\\]\\((?=[^)\\s]*(?:svg|badge|img\\.shields\\.io|badgen\\.net))[^)\\s]*\\)\\]\\([^)\\s]*\\)';
 
 /**
  * @param {string} text
  * @returns {string[]}
  */
 function cucardasIn(text) {
-    return text.match(new RegExp(cucardaPattern, 'g')) || [];
+    return text.match(new RegExp(cucardaPattern, 'gi')) || [];
 }
 
 // las cucardas del bloque de cucardas, o null si el documento no tiene el marcador
@@ -305,7 +306,7 @@ qaControl.cucardasOfBlock = function cucardasOfBlock(content) {
  */
 qaControl.cucardasOfReadme = function cucardasOfReadme(readme) {
     var content = qaControl.inlineCucardaReferences(readme);
-    return qaControl.cucardasOfBlock(content) ?? cucardasIn((new RegExp('(?:'+cucardaPattern+'\\s*)+').exec(content) || [''])[0]);
+    return qaControl.cucardasOfBlock(content) ?? cucardasIn((new RegExp('(?:'+cucardaPattern+'\\s*)+', 'i').exec(content) || [''])[0]);
 };
 
 // reescribe las cucardas que usan referencias de Markdown ([![texto][imagen]][link] con las definiciones
@@ -399,7 +400,7 @@ qaControl.packageLink = function packageLink(packageJson) {
 };
 
 /**
- * @typedef {{link:string, cucardas:string[]}} QaControlMdEntry
+ * @typedef {{link:string, cucardas:string[], notInstalled?:boolean}} QaControlMdEntry
  */
 
 /**
@@ -411,7 +412,8 @@ function qaControlMdSection(title, entries) {
     var names = Object.keys(entries).sort();
     if(!names.length) { return ''; }
     return '\n## '+title+'\n\n| package | badges |\n|---|---|\n'+names.map(function(name){
-        return '| ['+name+']('+entries[name].link+') | '+entries[name].cucardas.join(' ')+' |\n';
+        var entry = entries[name];
+        return '| ['+name+']('+entry.link+') | '+(entry.notInstalled ? 'not installed' : entry.cucardas.join(' '))+' |\n';
     }).join('');
 }
 
@@ -430,20 +432,71 @@ qaControl.resultsPlaceholder = '<!-- qa-control results -->';
 qaControl.generateQaControlLocalMd = function generateQaControlLocalMd(info) {
     var projectDir = info.projectDir;
     var dependencies = Object.keys(info.packageJson.dependencies || {});
+    var devDependencies = Object.keys(info.packageJson.devDependencies || {});
     var mainDoc = info.files[qaControl.mainDoc(info.packageJson)];
     var ownCucardas = mainDoc && mainDoc.content != null ? qaControl.cucardasOfBlock(mainDoc.content) || [] : [];
     /** @type {Record<string, QaControlMdEntry>} */
     var underQaControl = {};
     /** @type {Record<string, QaControlMdEntry>} */
     var directOutOfQaControl = {};
+    /** @type {Record<string, QaControlMdEntry>} */
+    var devDependenciesEntries = {};
     /** @type {string[]} */
     var notInstalled = [];
     var lackOfNodeModules = dependencies.length > 0 && !fs.existsSync(Path.join(projectDir, 'node_modules'));
+    if(!lackOfNodeModules) {
+        visitInstalledDependencies(dependencies, projectDir, notInstalled).forEach(function(visited){
+            if(visited.underQaControl) {
+                underQaControl[visited.name] = visited.entry;
+            } else if(visited.direct) {
+                directOutOfQaControl[visited.name] = visited.entry;
+            }
+        });
+        // las devDependencies que no están instaladas no se informan como advertencia: figuran en la lista
+        /** @type {string[]} */
+        var devNotInstalled = [];
+        visitInstalledDependencies(devDependencies, projectDir, devNotInstalled).forEach(function(visited){
+            if(visited.name in underQaControl || visited.name in directOutOfQaControl) { return; }
+            if(visited.underQaControl || visited.direct) {
+                devDependenciesEntries[visited.name] = visited.entry;
+            }
+        });
+        devNotInstalled.filter(function(name){ return devDependencies.indexOf(name) !== -1; }).forEach(function(name){
+            devDependenciesEntries[name] = {link:'https://www.npmjs.com/package/'+name, cucardas:[], notInstalled:true};
+        });
+    }
+    return {
+        content: '# '+info.packageJson.name+'\n'
+            +(ownCucardas.length ? '\n'+ownCucardas.join(' ')+'\n' : '')
+            +'\n'+qaControl.resultsPlaceholder+'\n'
+            +qaControlMdSection('Dependencies under qa-control', underQaControl)
+            +qaControlMdSection('Direct dependencies out of qa-control', directOutOfQaControl)
+            +qaControlMdSection('Dev dependencies', devDependenciesEntries),
+        notInstalled: notInstalled.sort(),
+        lackOfNodeModules: lackOfNodeModules
+    };
+};
+
+/**
+ * @typedef {{name:string, entry:QaControlMdEntry, direct:boolean, underQaControl:boolean}} VisitedDependency
+ */
+
+// recorre a lo ancho los paquetes instalados a partir de las dependencias directas, siguiendo las dependencies
+// de cada uno: las directas se visitan antes que cualquier otra aparición del mismo paquete.
+// Agrega a notInstalled las que no encuentra.
+/**
+ * @param {string[]} directNames
+ * @param {string} projectDir
+ * @param {string[]} notInstalled
+ * @returns {VisitedDependency[]}
+ */
+function visitInstalledDependencies(directNames, projectDir, notInstalled) {
+    /** @type {VisitedDependency[]} */
+    var visited = [];
     /** @type {Record<string, boolean>} */
     var visitedDirs = {};
-    // recorrido a lo ancho: las directas se visitan antes que cualquier otra aparición del mismo paquete
     /** @type {{name:string, fromDir:string, direct:boolean}[]} */
-    var pending = lackOfNodeModules ? [] : dependencies.map(function(name){
+    var pending = directNames.map(function(name){
         return {name:name, fromDir:projectDir, direct:true};
     });
     while(pending.length) {
@@ -458,26 +511,18 @@ qaControl.generateQaControlLocalMd = function generateQaControlLocalMd(info) {
         /** @type {PackageJson} */
         var dependencyPackageJson = fs.readJsonSync(Path.join(dir, 'package.json'));
         var cucardas = qaControl.cucardasOfReadme(qaControl.readmeOfPackage(dir));
-        var entry = {link:qaControl.packageLink(dependencyPackageJson), cucardas:cucardas};
-        if(cucardas.some(qaControl.isQaControlCucarda)) {
-            underQaControl[dependency.name] = entry;
-        } else if(dependency.direct) {
-            directOutOfQaControl[dependency.name] = entry;
-        }
+        visited.push({
+            name: dependency.name,
+            entry: {link:qaControl.packageLink(dependencyPackageJson), cucardas:cucardas},
+            direct: dependency.direct,
+            underQaControl: cucardas.some(qaControl.isQaControlCucarda)
+        });
         for(var name of Object.keys(dependencyPackageJson.dependencies || {})) {
             pending.push({name:name, fromDir:dir, direct:false});
         }
     }
-    return {
-        content: '# '+info.packageJson.name+'\n'
-            +(ownCucardas.length ? '\n'+ownCucardas.join(' ')+'\n' : '')
-            +'\n'+qaControl.resultsPlaceholder+'\n'
-            +qaControlMdSection('Dependencies under qa-control', underQaControl)
-            +qaControlMdSection('Direct dependencies out of qa-control', directOutOfQaControl),
-        notInstalled: notInstalled.sort(),
-        lackOfNodeModules: lackOfNodeModules
-    };
-};
+    return visited;
+}
 
 // sin node_modules no se escribe: no hay de dónde tomar las cucardas de las dependencias
 /**

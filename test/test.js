@@ -1485,10 +1485,13 @@ describe('qa-control --fix', function(){
         // with-qa (directa, con bloque de cucardas) -> deep-qa (anidada en with-qa)
         // plain (directa, sin qa-control, cucardas sin bloque) -> via-plain (sin cucardas) -> other-qa (instalada arriba)
         // missing (directa, no instalada)
+        // devDependencies: dev-direct (sin qa-control) -> dev-deep-qa y via-plain; with-qa (ya está en las dependencies);
+        // dev-missing (no instalada)
         function prepare(name, options){
             var opts = options || {};
             var tempDir = prepareWithWorkflows(name, function(pkg){
                 pkg.dependencies = opts.dependencies || {'with-qa':'^1.0.0', 'plain':'^1.0.0', 'missing':'^1.0.0'};
+                pkg.devDependencies = opts.devDependencies || {'dev-direct':'^1.0.0', 'with-qa':'^1.0.0', 'dev-missing':'^1.0.0'};
             });
             if(opts.withoutNodeModules) { return tempDir; }
             var modules = Path.join(tempDir, 'node_modules');
@@ -1507,6 +1510,12 @@ describe('qa-control --fix', function(){
             installPackage(Path.join(modules, 'other-qa'),
                 {name:'other-qa', version:'1.0.0', repository:'codenautas/other-qa'},
                 '# other-qa\n\n'+qaBadge('other-qa')+'\n');
+            installPackage(Path.join(modules, 'dev-direct'),
+                {name:'dev-direct', version:'1.0.0', dependencies:{'dev-deep-qa':'^1.0.0', 'via-plain':'^1.0.0'}},
+                '# dev-direct\n\n[![d](https://x/d.svg)](https://x/d)\n');
+            installPackage(Path.join(modules, 'dev-deep-qa'),
+                {name:'dev-deep-qa', version:'1.0.0', repository:'codenautas/dev-deep-qa'},
+                '# dev-deep-qa\n\n'+qaBadge('dev-deep-qa')+'\n');
             return tempDir;
         }
         // las cucardas propias son los renglones del bloque de cucardas del LEEME.md del fixture
@@ -1525,7 +1534,11 @@ describe('qa-control --fix', function(){
             +'| [other-qa](https://github.com/codenautas/other-qa) | '+qaBadge('other-qa')+' |\n'
             +'| [with-qa](https://github.com/codenautas/with-qa) | '+npmBadge+' '+qaBadge('with-qa')+' |\n'
             +'\n## Direct dependencies out of qa-control\n\n| package | badges |\n|---|---|\n'
-            +'| [plain](https://gitlab.com/someone/plain) | [![a](https://x/a.svg)](https://x/a) [![b](https://x/b.svg)](https://x/b) [![c](https://x/c.svg)](https://x/c) |\n';
+            +'| [plain](https://gitlab.com/someone/plain) | [![a](https://x/a.svg)](https://x/a) [![b](https://x/b.svg)](https://x/b) [![c](https://x/c.svg)](https://x/c) |\n'
+            +'\n## Dev dependencies\n\n| package | badges |\n|---|---|\n'
+            +'| [dev-deep-qa](https://github.com/codenautas/dev-deep-qa) | '+qaBadge('dev-deep-qa')+' |\n'
+            +'| [dev-direct](https://www.npmjs.com/package/dev-direct) | [![d](https://x/d.svg)](https://x/d) |\n'
+            +'| [dev-missing](https://www.npmjs.com/package/dev-missing) | not installed |\n';
         function localMdPath(tempDir){
             return Path.join(tempDir, 'qa-control-local.md');
         }
@@ -1580,6 +1593,10 @@ describe('qa-control --fix', function(){
                 '[![CI](https://x/ci.svg)](https://x/ci)'
             ]);
         });
+        it('does not take a logo as a cucarda', function(){
+            var readme = '# logo\n\n[![Logo](https://x/logo.png)](https://x)\n\nText.\n\n[![b](https://img.shields.io/npm/v/b)](https://x/b)\n';
+            expect(qaControl.cucardasOfReadme(readme)).to.eql(['[![b](https://img.shields.io/npm/v/b)](https://x/b)']);
+        });
         it('leaves out a cucarda whose reference has no definition', function(){
             var readme = '# refs\n\n'
                 +'[![NPM Version][npm-version-image]][npm-url]\n\n'
@@ -1587,7 +1604,7 @@ describe('qa-control --fix', function(){
             expect(qaControl.cucardasOfReadme(readme)).to.eql([]);
         });
         it('a project without dependencies writes qa-control-local.md without node_modules', function(){
-            var tempDir = prepare('local-md-without-dependencies', {dependencies:{}, withoutNodeModules:true});
+            var tempDir = prepare('local-md-without-dependencies', {dependencies:{}, devDependencies:{}, withoutNodeModules:true});
             return qaControl.controlProject(tempDir, {}).then(function(warnings){
                 expect(fs.readFileSync(localMdPath(tempDir), 'utf8')).to.eql(qaControl.fixEOL(heading(tempDir)));
                 expect(dependencyWarnings(warnings)).to.eql([]);
