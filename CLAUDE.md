@@ -100,7 +100,9 @@ _Hay que tratar de mantener actualizada esta sección_
   `travis-test-config.yaml`, `.jshintrc`, `.jslintrc` y `.eslintrc.yml` (hoy se usan GHA y el formato flat de ESLint).
   `--fix` los borra, según `--deletes`.
 - Si `scripts.start` es de la forma `node <archivo>`, el archivo (o `<archivo>.js`) debe existir
-  (`start_script_file_1_not_found`, sin `--fix`).
+  (`start_script_file_1_not_found`, sin `--fix`). Si el `.gitignore` de la raíz lo ignora, es generado y puede no existir:
+  se busca su fuente TypeScript (`.js` → `.ts`, sin extensión → `.ts`) según el `outDir` y el
+  `rootDir` del `tsconfig.json`, o cambiando la primera carpeta por `src` (`start_script_file_1_without_source`).
 - `appveyor.yml` debe ser igual al template (`appveyor.yml` de qa-control), seguido de `appveyor-postgres-sufix.yml`
   si `qa-control.gha.postgres` está definido (y no es `''` ni `'no'`). No se comparan los bloques propios del proyecto:
   cada uno empieza con una línea `# custom:` (que puede estar indentada) y sigue con las líneas de igual o mayor

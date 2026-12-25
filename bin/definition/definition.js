@@ -5,6 +5,7 @@ var multilang = require('multilang');
 var fs = require('fs-extra');
 var Path = require('path');
 var semver = require('semver');
+var ignore = require('ignore').default;
 
 /**
  *
@@ -254,6 +255,69 @@ function isPrivate(packageJson){
     return packageJson?.private === true;
 }
 
+/**
+ * @param {ProjectInfo} info
+ * @param {string} fileName
+ * @returns {boolean}
+ */
+function isIgnoredByGitignore(info, fileName){
+    var gitignore = info.files['.gitignore']?.content;
+    var name = Path.posix.normalize(fileName.replace(/\\/g, '/'));
+    if(gitignore == null || name.startsWith('../') || Path.posix.isAbsolute(name)) { return false; }
+    return ignore().add(gitignore).ignores(name);
+}
+
+var SOURCE_DIRS = ['src'];
+
+/** extensión de la fuente TypeScript según la del archivo generado; sin extensión (como lo acepta node) es .ts */
+var TYPESCRIPT_SOURCE_EXTENSIONS = {'.js':'.ts', '.mjs':'.mts', '.cjs':'.cts', '':'.ts'};
+
+/**
+ * @param {string} fileName
+ * @returns {string}
+ */
+function typescriptSourceName(fileName){
+    var ext = Path.posix.extname(fileName);
+    if(!(ext in TYPESCRIPT_SOURCE_EXTENSIONS)) { return fileName; }
+    return fileName.slice(0, fileName.length - ext.length) + TYPESCRIPT_SOURCE_EXTENSIONS[ext];
+}
+
+/**
+ * Busca la fuente de un archivo generado: primero según el outDir y el rootDir del tsconfig.json,
+ * después cambiando su primera carpeta por cada una de SOURCE_DIRS.
+ * @param {string} projectDir
+ * @param {string} fileName
+ * @returns {Promise<string|null>} la fuente encontrada, o null
+ */
+function findGeneratedSource(projectDir, fileName){
+    var name = Path.posix.normalize(fileName.replace(/\\/g, '/'));
+    /** @type {string[]} */
+    var candidates = [];
+    return fs.readJson(Path.join(projectDir, 'tsconfig.json')).catch(function(){
+        // sin tsconfig.json (o si no es JSON puro, por ejemplo con comentarios) se busca solo en SOURCE_DIRS
+        return null;
+    }).then(function(tsconfig){
+        var outDir = tsconfig?.compilerOptions?.outDir;
+        if(typeof outDir === 'string'){
+            var out = Path.posix.normalize(outDir.replace(/\\/g, '/')).replace(/\/$/, '') + '/';
+            var rootDir = tsconfig.compilerOptions.rootDir;
+            if(name.startsWith(out)){
+                candidates.push(Path.posix.join(typeof rootDir === 'string' ? rootDir : '.', name.slice(out.length)));
+            }
+        }
+        var slash = name.indexOf('/');
+        if(slash > 0){
+            SOURCE_DIRS.forEach(function(dir){ candidates.push(Path.posix.join(dir, name.slice(slash + 1))); });
+        }
+        return Promise.all(candidates.map(function(candidate){
+            return fs.pathExists(Path.join(projectDir, typescriptSourceName(candidate)));
+        }));
+    }).then(function(exists){
+        var index = exists.indexOf(true);
+        return index === -1 ? null : typescriptSourceName(candidates[index]);
+    });
+}
+
 // el paquete se publica en npm. Un proyecto privado igual puede publicar si lo declara con
 // qa-control.publish["private-source"] (fuente cerrada, paquete publicado).
 /**
@@ -467,6 +531,13 @@ module.exports = function(qaControl){
                         var match = typeof start === 'string' ? /^node\s+([^-\s]\S*)/.exec(start.trim()) : null;
                         if(!match) { return []; }
                         var fileName = match[1];
+                        if(isIgnoredByGitignore(info, fileName)) {
+                            // un archivo ignorado es generado (por ejemplo, compilado): puede no existir, se controla su fuente
+                            return findGeneratedSource(info.projectDir, fileName).then(function(source) {
+                                if(source != null) { return []; }
+                                return [{warning:'start_script_file_1_without_source', params:[fileName], scoring:{conventions:1}}];
+                            });
+                        }
                         var filePath = Path.join(info.projectDir, fileName);
                         return Promise.all([fs.pathExists(filePath), fs.pathExists(filePath + '.js')]).then(function(exists) {
                             if(exists[0] || exists[1]) { return []; }

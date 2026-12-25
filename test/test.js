@@ -1031,6 +1031,7 @@ describe('qa-control main', function(){
                                       +'el workflow "param1" no es uno de los workflows de qa-control\n'
                                       +'el archivo "param1" es de una herramienta que ya no se usa\n'
                                       +'no existe el archivo "param1" del script start\n'
+                                      +'el archivo "param1" del script start es generado (está en el .gitignore) y no se encontró su fuente\n'
                                       +'la clave "param1" de la sección qa-control del package.json es obsoleta\n'
                                       +'clave desconocida "param1" en la sección qa-control del package.json\n'
                                       +'la clave "param1" de qa-control.gha no es un parámetro "with:" de ningún workflow\n'
@@ -1094,6 +1095,7 @@ describe('qa-control main', function(){
                                        +'the workflow "param1" is not one of the qa-control workflows\n'
                                        +'the file "param1" belongs to a tool that is no longer used\n'
                                        +'the file "param1" of the start script does not exist\n'
+                                       +'the file "param1" of the start script is generated (it is in the .gitignore) and its source was not found\n'
                                        +'the key "param1" in the qa-control section of package.json is obsolete\n'
                                        +'unknown key "param1" in the qa-control section of package.json\n'
                                        +'the key "param1" of qa-control.gha is not a "with:" parameter of any workflow\n'
@@ -2076,6 +2078,50 @@ describe('qa-control typescript_eslint rule', function(){
             expect(warn.fix.content).to.contain('const tseslint = require("typescript-eslint");');
         });
     });
+});
+
+describe('qa-control start_script rule with generated files', function(){
+    var check = qaControl.definition.rules.start_script.checks[0].warnings;
+    var localBase = Path.join(__dirname, '..', 'local-test-start-script');
+    var tempDirs = [];
+    afterEach(function(){
+        tempDirs.forEach(function(tempDir){ fs.removeSync(tempDir); });
+        tempDirs = [];
+    });
+    function testStart(opts){
+        return function(){
+            var tempDir = Path.join(localBase, opts.name);
+            tempDirs.push(tempDir);
+            fs.removeSync(tempDir);
+            fs.copySync(Path.join(__dirname, 'fixtures', 'typescript-project'), tempDir);
+            fs.writeFileSync(Path.join(tempDir, '.gitignore'), opts.gitignore);
+            if(opts.tsconfig) { fs.writeJsonSync(Path.join(tempDir, 'tsconfig.json'), opts.tsconfig); }
+            return qaControl.loadProject(tempDir).then(function(info){
+                info.packageJson.scripts = {start: opts.start};
+                return check(info);
+            }).then(function(warns){
+                expect(stripScoring(warns)).to.eql(opts.expected);
+            });
+        };
+    }
+    it('a generated file (it is in the .gitignore) may not exist: its source is found in src', testStart({
+        name:'generated-source-in-src', gitignore:'dist\n', start:'node dist/one.js', expected:[]
+    }));
+    it('a generated file without extension, as node accepts it, has a .ts source', testStart({
+        name:'generated-without-extension', gitignore:'dist\n', start:'node dist/one', expected:[]
+    }));
+    it('the source of a generated file is found with the outDir and the rootDir of the tsconfig.json', testStart({
+        name:'generated-source-by-tsconfig', gitignore:'build\n', start:'node build/js/one.js',
+        tsconfig:{compilerOptions:{rootDir:'src', outDir:'build/js'}}, expected:[]
+    }));
+    it('a generated file without source is reported', testStart({
+        name:'generated-without-source', gitignore:'dist\n', start:'node dist/two.js',
+        expected:[{warning:'start_script_file_1_without_source', params:['dist/two.js']}]
+    }));
+    it('a file that is not in the .gitignore must exist', testStart({
+        name:'not-ignored-must-exist', gitignore:'build\n', start:'node dist/one.js',
+        expected:[{warning:'start_script_file_1_not_found', params:['dist/one.js']}]
+    }));
 });
 
 describe('qa-control --codes and --add-to-silenced', function(){
