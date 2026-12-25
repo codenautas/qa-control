@@ -807,8 +807,27 @@ qaControl.loadProject = function loadProject(projectDir) {
             }
         });
     }).then(function() {
+        return qaControl.loadExistingPaths(info);
+    }).then(function() {
         return info;
     });
+};
+
+/**
+ * Levanta cuáles de los paths que controlan las reglas (definition.pathsToCheck) existen, y si son archivo o carpeta.
+ * @param {ProjectInfo} info
+ * @returns {Promise<void>}
+ */
+qaControl.loadExistingPaths = function loadExistingPaths(info) {
+    info.existingPaths = {};
+    if(!info.packageJson) { return Promise.resolve(); }
+    return Promise.all(qaControl.definition.pathsToCheck(info).map(function(path) {
+        return fs.stat(Path.join(info.projectDir, path)).then(function(stat) {
+            info.existingPaths[path] = stat.isDirectory() ? 'directory' : 'file';
+        }, function(err) {
+            if(err.code !== 'ENOENT' && err.code !== 'ENOTDIR') { throw err; }
+        });
+    })).then(function() {});
 };
 
 /**

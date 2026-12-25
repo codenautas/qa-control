@@ -262,9 +262,17 @@ function isPrivate(packageJson){
  */
 function isIgnoredByGitignore(info, fileName){
     var gitignore = info.files['.gitignore']?.content;
-    var name = Path.posix.normalize(fileName.replace(/\\/g, '/'));
+    var name = normalizedPath(fileName);
     if(gitignore == null || name.startsWith('../') || Path.posix.isAbsolute(name)) { return false; }
     return ignore().add(gitignore).ignores(name);
+}
+
+/**
+ * @param {string} fileName
+ * @returns {string}
+ */
+function normalizedPath(fileName){
+    return Path.posix.normalize(fileName.replace(/\\/g, '/'));
 }
 
 var SOURCE_DIRS = ['src'];
@@ -283,39 +291,96 @@ function typescriptSourceName(fileName){
 }
 
 /**
- * Busca la fuente de un archivo generado: primero según el outDir y el rootDir del tsconfig.json,
- * después cambiando su primera carpeta por cada una de SOURCE_DIRS.
- * @param {string} projectDir
+ * Las fuentes posibles de un archivo generado: primero según el outDir y el rootDir del tsconfig.json,
+ * después cambiando su primera carpeta por cada una de SOURCE_DIRS. De cada una, el .ts y el mismo nombre.
+ * @param {ProjectInfo} info
  * @param {string} fileName
- * @returns {Promise<string|null>} la fuente encontrada, o null
+ * @returns {string[]}
  */
-function findGeneratedSource(projectDir, fileName){
-    var name = Path.posix.normalize(fileName.replace(/\\/g, '/'));
+function generatedSourceCandidates(info, fileName){
+    var name = normalizedPath(fileName);
     /** @type {string[]} */
     var candidates = [];
-    return fs.readJson(Path.join(projectDir, 'tsconfig.json')).catch(function(){
-        // sin tsconfig.json (o si no es JSON puro, por ejemplo con comentarios) se busca solo en SOURCE_DIRS
-        return null;
-    }).then(function(tsconfig){
-        var outDir = tsconfig?.compilerOptions?.outDir;
-        if(typeof outDir === 'string'){
-            var out = Path.posix.normalize(outDir.replace(/\\/g, '/')).replace(/\/$/, '') + '/';
-            var rootDir = tsconfig.compilerOptions.rootDir;
-            if(name.startsWith(out)){
-                candidates.push(Path.posix.join(typeof rootDir === 'string' ? rootDir : '.', name.slice(out.length)));
-            }
+    var tsconfig = null;
+    var tsconfigContent = info.files['tsconfig.json']?.content;
+    if(tsconfigContent != null){
+        try {
+            tsconfig = JSON.parse(tsconfigContent);
+        } catch(err) {
+            // si no es JSON puro (por ejemplo, con comentarios) se busca solo en SOURCE_DIRS
+            tsconfig = null;
         }
-        var slash = name.indexOf('/');
-        if(slash > 0){
-            SOURCE_DIRS.forEach(function(dir){ candidates.push(Path.posix.join(dir, name.slice(slash + 1))); });
+    }
+    var outDir = tsconfig?.compilerOptions?.outDir;
+    if(typeof outDir === 'string'){
+        var out = normalizedPath(outDir).replace(/\/$/, '');
+        var rootDir = tsconfig.compilerOptions.rootDir;
+        if(name === out || name.startsWith(out + '/')){
+            candidates.push(Path.posix.join(typeof rootDir === 'string' ? rootDir : '.', name.slice(out.length)));
         }
-        return Promise.all(candidates.map(function(candidate){
-            return fs.pathExists(Path.join(projectDir, typescriptSourceName(candidate)));
-        }));
-    }).then(function(exists){
-        var index = exists.indexOf(true);
-        return index === -1 ? null : typescriptSourceName(candidates[index]);
+    }
+    // la primera carpeta del archivo, o el nombre entero si es una carpeta (sin extensión, como "dist")
+    var slash = name.indexOf('/');
+    var firstDir = slash > 0 ? name.slice(0, slash) : Path.posix.extname(name) === '' ? name : null;
+    if(firstDir != null){
+        SOURCE_DIRS.forEach(function(dir){ candidates.push(Path.posix.join(dir, name.slice(firstDir.length))); });
+    }
+    /** @type {string[]} */
+    var paths = [];
+    candidates.forEach(function(candidate){ paths.push(typescriptSourceName(candidate), candidate); });
+    return paths;
+}
+
+// solo se controla la forma "node archivo" (como node, acepta el archivo sin la extensión .js)
+/**
+ * @param {PackageJson} packageJson
+ * @returns {string|null}
+ */
+function startScriptFile(packageJson){
+    var start = packageJson?.scripts?.start;
+    var match = typeof start === 'string' ? /^node\s+([^-\s]\S*)/.exec(start.trim()) : null;
+    return match ? match[1] : null;
+}
+
+/**
+ * @param {PackageJson} packageJson
+ * @returns {string}
+ */
+function mainFileName(packageJson){
+    return ('main' in packageJson) ? packageJson.main : 'index.js';
+}
+
+/**
+ * Los paths cuya existencia controlan las reglas: los que mencionan scripts.start, main y files, y las fuentes
+ * posibles de los que son generados. loadProject levanta cuáles existen en info.existingPaths.
+ * @param {ProjectInfo} info
+ * @returns {string[]}
+ */
+function pathsToCheck(info){
+    var packageJson = info.packageJson;
+    /** @type {string[]} */
+    var fileNames = [mainFileName(packageJson)];
+    var startFile = startScriptFile(packageJson);
+    if(startFile != null) { fileNames.push(startFile, startFile + '.js'); }
+    if(Array.isArray(packageJson.files)) { fileNames = fileNames.concat(packageJson.files); }
+    /** @type {string[]} */
+    var paths = [];
+    fileNames.forEach(function(fileName){
+        paths.push(normalizedPath(fileName));
+        if(isIgnoredByGitignore(info, fileName)) { paths = paths.concat(generatedSourceCandidates(info, fileName)); }
     });
+    return paths.filter(function(path, index){ return paths.indexOf(path) === index; });
+}
+
+/**
+ * Un archivo que está en el .gitignore es generado (por ejemplo, compilado): puede no existir, alcanza con que exista su fuente.
+ * @param {ProjectInfo} info
+ * @param {string} fileName
+ * @returns {boolean}
+ */
+function projectFileExists(info, fileName){
+    var paths = isIgnoredByGitignore(info, fileName) ? generatedSourceCandidates(info, fileName) : [normalizedPath(fileName)];
+    return paths.some(function(path){ return path in info.existingPaths; });
 }
 
 // el paquete se publica en npm. Un proyecto privado igual puede publicar si lo declara con
@@ -335,6 +400,7 @@ function isPublishable(packageJson){
  */
 module.exports = function(qaControl){
     return {
+        pathsToCheck: pathsToCheck,
         fileNameMainDoc: 'LEEME.md',
         sections: { // podria llamarse 'json-sections'...
             'run-in': {
@@ -511,41 +577,6 @@ module.exports = function(qaControl){
                 }],
                 couldBail:true
             },
-            test_ci_in_scripts:{
-                checks:[{
-                    warnings:function(info) {
-                        var warns = [];
-                        if(usingGHA(info.packageJson) && !info.packageJson?.scripts?.["test-ci"]) {
-                            warns.push({warning:'lack_of_test_ci_script_in_package_json', scoring:{mandatories:1}});
-                        }
-                        return warns;
-                    }
-                }],
-                couldBail:true
-            },
-            start_script:{
-                checks:[{
-                    warnings:function(info) {
-                        // solo se controla la forma "node archivo" (como node, acepta el archivo sin la extensión .js)
-                        var start = info.packageJson?.scripts?.start;
-                        var match = typeof start === 'string' ? /^node\s+([^-\s]\S*)/.exec(start.trim()) : null;
-                        if(!match) { return []; }
-                        var fileName = match[1];
-                        if(isIgnoredByGitignore(info, fileName)) {
-                            // un archivo ignorado es generado (por ejemplo, compilado): puede no existir, se controla su fuente
-                            return findGeneratedSource(info.projectDir, fileName).then(function(source) {
-                                if(source != null) { return []; }
-                                return [{warning:'start_script_file_1_without_source', params:[fileName], scoring:{conventions:1}}];
-                            });
-                        }
-                        var filePath = Path.join(info.projectDir, fileName);
-                        return Promise.all([fs.pathExists(filePath), fs.pathExists(filePath + '.js')]).then(function(exists) {
-                            if(exists[0] || exists[1]) { return []; }
-                            return [{warning:'start_script_file_1_not_found', params:[fileName], scoring:{conventions:1}}];
-                        });
-                    }
-                }]
-            },
             invalid_repository_in_package_json:{
                 checks:[{
                     warnings:function(info) {
@@ -558,20 +589,6 @@ module.exports = function(qaControl){
                             return [{warning:'invalid_repository_section_in_package_json', scoring:{repository:1}}];
                         }
                         return warns;
-                    }
-                }]
-            },
-            github_repository:{
-                eclipsers:['lack_of_repository_section_in_package_json', 'repository_name_not_found', 'invalid_repository_section_in_package_json'],
-                checks:[{
-                    warnings:function(info) {
-                        if(!qaControl.repoIs) { return []; }
-                        var actual = qaControl.getRepositoryUrl(info.packageJson).replace(/\.git$/, '');
-                        var expected = qaControl.repoIs.replace(/\.git$/, '');
-                        if(actual !== expected) {
-                            return [{warning:'repository_does_not_match_1', params:[expected], scoring:{repository:1}}];
-                        }
-                        return [];
                     }
                 }]
             },
@@ -664,6 +681,43 @@ module.exports = function(qaControl){
                     }
                 }]
             },
+            cant_continue:{
+                checks:[{
+                    warnings: function(info){
+                        if (info.warningCount) {
+                            return [{warning:'cant_continue', scoring:{fatal:1}}];
+                        }
+                        return []
+                    }
+                }],
+                mustAbort:true
+            },
+            test_ci_in_scripts:{
+                checks:[{
+                    warnings:function(info) {
+                        var warns = [];
+                        if(usingGHA(info.packageJson) && !info.packageJson?.scripts?.["test-ci"]) {
+                            warns.push({warning:'lack_of_test_ci_script_in_package_json', scoring:{mandatories:1}});
+                        }
+                        return warns;
+                    }
+                }],
+                couldBail:true
+            },
+            github_repository:{
+                eclipsers:['lack_of_repository_section_in_package_json', 'repository_name_not_found', 'invalid_repository_section_in_package_json'],
+                checks:[{
+                    warnings:function(info) {
+                        if(!qaControl.repoIs) { return []; }
+                        var actual = qaControl.getRepositoryUrl(info.packageJson).replace(/\.git$/, '');
+                        var expected = qaControl.repoIs.replace(/\.git$/, '');
+                        if(actual !== expected) {
+                            return [{warning:'repository_does_not_match_1', params:[expected], scoring:{repository:1}}];
+                        }
+                        return [];
+                    }
+                }]
+            },
             sonar_in_private:{
                 checks:[{
                     warnings:function(info){
@@ -675,17 +729,6 @@ module.exports = function(qaControl){
                         return [warn];
                     }
                 }]
-            },
-            cant_continue:{
-                checks:[{
-                    warnings: function(info){
-                        if (info.warningCount) {
-                            return [{warning:'cant_continue', scoring:{fatal:1}}];
-                        }
-                        return []
-                    }
-                }],
-                mustAbort:true
             },
             mandatory_lines:{
                 checks:[{
@@ -847,14 +890,23 @@ module.exports = function(qaControl){
                     }
                 }]
             },
+            start_script:{
+                checks:[{
+                    warnings:function(info) {
+                        var fileName = startScriptFile(info.packageJson);
+                        if(fileName == null) { return []; }
+                        if(projectFileExists(info, fileName) || projectFileExists(info, fileName + '.js')) { return []; }
+                        var warning = isIgnoredByGitignore(info, fileName) ? 'start_script_file_1_without_source' : 'start_script_file_1_not_found';
+                        return [{warning:warning, params:[fileName], scoring:{conventions:1}}];
+                    }
+                }]
+            },
             main_file_exists:{
                 checks:[{
                     warnings:function(info) {
-                        var mainName = ('main' in info.packageJson) ? info.packageJson.main : 'index.js';
-                        if(!(mainName in info.files)) {
-                            return [{warning:'packagejson_main_file_1_does_not_exists', params:[mainName], scoring:{warning:1}}];
-                        }
-                        return [];
+                        var mainName = mainFileName(info.packageJson);
+                        if(projectFileExists(info, mainName)) { return []; }
+                        return [{warning:'packagejson_main_file_1_does_not_exists', params:[mainName], scoring:{warning:1}}];
                     }
                 }]
             },
@@ -1076,13 +1128,15 @@ module.exports = function(qaControl){
                                 if(file.match(/^(\.)/)) { warns.push({warning:'dot_file_1_in_files_section', params:[file], scoring:{mandatories:1}}); }
                                 if(file in qaFiles) {
                                     detail.push('"'+file+'" cannot be in files section');
+                                } else if(isIgnoredByGitignore(info, file)) {
+                                    if(!projectFileExists(info, file)) { detail.push('"'+file+'" is generated and its source does not exist'); }
                                 } else {
-                                    try {
-                                        var stat = fs.statSync(Path.resolve(info.projectDir+'/'+file));
-                                        if(! stat.isDirectory()) {
-                                            if(!(file in info.files)) { detail.push('"'+file+'" should exist'); }
-                                        }
-                                    } catch(e) { detail.push('"'+file+'" does not exists'); }
+                                    var kind = info.existingPaths[normalizedPath(file)];
+                                    if(kind == null) {
+                                        detail.push('"'+file+'" does not exists');
+                                    } else if(kind !== 'directory' && !(file in info.files)) {
+                                        detail.push('"'+file+'" should exist');
+                                    }
                                 }
                             }
                             if(detail.length) {

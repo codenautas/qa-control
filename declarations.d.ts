@@ -59,6 +59,8 @@ interface ProjectInfo {
     projectDir: string;
     files: Record<string, FileInfo>;
     packageJson: PackageJson;
+    /** los paths que controlan las reglas (definition.pathsToCheck) que existen: archivo o carpeta */
+    existingPaths: Record<string, 'file' | 'directory'>;
     scoring?: boolean;
     couldBail?: boolean;
     warningCount?: number;
@@ -106,6 +108,7 @@ interface QACucarda {
 }
 
 interface QADefinition {
+    pathsToCheck: (info: ProjectInfo) => string[];
     fileNameMainDoc: string;
     sections: Record<string, QASection>;
     files: Record<string, QAFile>;

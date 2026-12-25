@@ -322,10 +322,10 @@ var fixtures=[{
     title:'must warn if package.json main file does not exists (#22)',
     test:'lack_of_mandatory_file_1',
     change:function(info){
-        delete info.files['bin/main.js'];
+        info.packageJson.main = 'bin/nonexistent.js';
     },
     expected:[
-        { warning:'packagejson_main_file_1_does_not_exists',params:['bin/main.js']}
+        { warning:'packagejson_main_file_1_does_not_exists',params:['bin/nonexistent.js']}
     ]
 },{
     base:'stable-project',
@@ -411,8 +411,7 @@ var fixtures=[{
         info.packageJson.scripts.start = 'node example/server.js';
     },
     expected:[
-        { warning:'start_script_file_1_not_found', params:['example/server.js'] },
-        WARNING_CANT_CONTINUE
+        { warning:'start_script_file_1_not_found', params:['example/server.js'] }
     ]
 },{
     base:'stable-project',
@@ -661,7 +660,8 @@ describe('qa-control', function(){
                 expect(Object.keys(info)).to.eql([
                     'projectDir',
                     'files',
-                    'packageJson'
+                    'packageJson',
+                    'existingPaths'
                 ]);
                 expect(info.projectDir).to.eql(projDir);
                 expect(Object.keys(info.files)).to.eql(['.gitignore','LEEME.md','LICENSE','README.md','appveyor.yml','eslint.config.js','package.json','simple.js','stable-project.js']);
@@ -672,6 +672,7 @@ describe('qa-control', function(){
                 expect(info.packageJson["qa-control"]["type"]).to.eql("lib");
                 expect(info.packageJson["qa-control"]["coverage"]).to.eql(100);
                 expect(info.files['LEEME.md'].content).to.match(/^<!--multilang v0 es:LEEME.md en:README.md -->/);
+                expect(info.existingPaths).to.eql({'stable-project.js':'file', 'examples/use-examples.js':'file', 'simple.js':'file'});
             });
         });
         it('english and spanish have the same messages', function(){
@@ -814,8 +815,7 @@ describe('qa-control', function(){
             qaControl.repoIs = 'codenautas/other-project';
             return qaControl.controlInfo(cloneProject(stableInfo)).then(function(warns){
                 expect(stripNotices(stripScoring(warns))).to.eql([
-                    {warning:'repository_does_not_match_1', params:['codenautas/other-project']},
-                    WARNING_CANT_CONTINUE
+                    {warning:'repository_does_not_match_1', params:['codenautas/other-project']}
                 ]);
             });
         });
@@ -1787,6 +1787,7 @@ describe('qa-control coverage (group A)', function(){
             var info = /** @type {any} */ ({
                 projectDir: 'test/fixtures/stable-project-last-version',
                 files: {},
+                existingPaths: {'package.json':'file', '.gitignore':'file', 'simple.js':'file'},
                 packageJson: { files: ['package.json', '.gitignore', 'simple.js', 'nonexistent.txt'] }
             });
             expect(stripScoring(check(info))).to.eql([
@@ -1888,7 +1889,7 @@ describe('qa-control coverage (group B: verbose branches)', function(){
     });
     it('files_in_package_json logs invalid detail in verbose mode', function(){
         var check = qaControl.definition.rules.files_in_package_json.checks[0].warnings;
-        var info = /** @type {any} */ ({ projectDir:'test/fixtures/stable-project-last-version', files:{}, packageJson:{ files:['nonexistent.txt'] } });
+        var info = /** @type {any} */ ({ projectDir:'test/fixtures/stable-project-last-version', files:{}, existingPaths:{}, packageJson:{ files:['nonexistent.txt'] } });
         expect(stripScoring(check(info))).to.eql([{warning:'invalid_files_section_in_package_json'}]);
     });
     it('eslint logs details in verbose mode', function(){
@@ -2080,47 +2081,75 @@ describe('qa-control typescript_eslint rule', function(){
     });
 });
 
-describe('qa-control start_script rule with generated files', function(){
-    var check = qaControl.definition.rules.start_script.checks[0].warnings;
-    var localBase = Path.join(__dirname, '..', 'local-test-start-script');
+describe('qa-control rules with generated files', function(){
+    var localBase = Path.join(__dirname, '..', 'local-test-generated-files');
     var tempDirs = [];
     afterEach(function(){
         tempDirs.forEach(function(tempDir){ fs.removeSync(tempDir); });
         tempDirs = [];
     });
-    function testStart(opts){
+    function testGenerated(opts){
         return function(){
+            var check = qaControl.definition.rules[opts.rule].checks[0].warnings;
             var tempDir = Path.join(localBase, opts.name);
             tempDirs.push(tempDir);
             fs.removeSync(tempDir);
             fs.copySync(Path.join(__dirname, 'fixtures', 'typescript-project'), tempDir);
             fs.writeFileSync(Path.join(tempDir, '.gitignore'), opts.gitignore);
             if(opts.tsconfig) { fs.writeJsonSync(Path.join(tempDir, 'tsconfig.json'), opts.tsconfig); }
+            var packageJsonPath = Path.join(tempDir, 'package.json');
+            fs.writeJsonSync(packageJsonPath, Object.assign(fs.readJsonSync(packageJsonPath), opts.packageJson));
             return qaControl.loadProject(tempDir).then(function(info){
-                info.packageJson.scripts = {start: opts.start};
                 return check(info);
             }).then(function(warns){
                 expect(stripScoring(warns)).to.eql(opts.expected);
             });
         };
     }
-    it('a generated file (it is in the .gitignore) may not exist: its source is found in src', testStart({
-        name:'generated-source-in-src', gitignore:'dist\n', start:'node dist/one.js', expected:[]
+    it('a generated file (it is in the .gitignore) may not exist: its source is found in src', testGenerated({
+        name:'generated-source-in-src', rule:'start_script', gitignore:'dist\n',
+        packageJson:{scripts:{start:'node dist/one.js'}}, expected:[]
     }));
-    it('a generated file without extension, as node accepts it, has a .ts source', testStart({
-        name:'generated-without-extension', gitignore:'dist\n', start:'node dist/one', expected:[]
+    it('a generated file without extension, as node accepts it, has a .ts source', testGenerated({
+        name:'generated-without-extension', rule:'start_script', gitignore:'dist\n',
+        packageJson:{scripts:{start:'node dist/one'}}, expected:[]
     }));
-    it('the source of a generated file is found with the outDir and the rootDir of the tsconfig.json', testStart({
-        name:'generated-source-by-tsconfig', gitignore:'build\n', start:'node build/js/one.js',
-        tsconfig:{compilerOptions:{rootDir:'src', outDir:'build/js'}}, expected:[]
+    it('the source of a generated file is found with the outDir and the rootDir of the tsconfig.json', testGenerated({
+        name:'generated-source-by-tsconfig', rule:'start_script', gitignore:'build\n',
+        tsconfig:{compilerOptions:{rootDir:'src', outDir:'build/js'}},
+        packageJson:{scripts:{start:'node build/js/one.js'}}, expected:[]
     }));
-    it('a generated file without source is reported', testStart({
-        name:'generated-without-source', gitignore:'dist\n', start:'node dist/two.js',
+    it('a generated file without source is reported', testGenerated({
+        name:'generated-without-source', rule:'start_script', gitignore:'dist\n',
+        packageJson:{scripts:{start:'node dist/two.js'}},
         expected:[{warning:'start_script_file_1_without_source', params:['dist/two.js']}]
     }));
-    it('a file that is not in the .gitignore must exist', testStart({
-        name:'not-ignored-must-exist', gitignore:'build\n', start:'node dist/one.js',
+    it('a file that is not in the .gitignore must exist', testGenerated({
+        name:'not-ignored-must-exist', rule:'start_script', gitignore:'build\n',
+        packageJson:{scripts:{start:'node dist/one.js'}},
         expected:[{warning:'start_script_file_1_not_found', params:['dist/one.js']}]
+    }));
+    it('a generated main may not exist: its source is found in src', testGenerated({
+        name:'generated-main', rule:'main_file_exists', gitignore:'dist\n',
+        packageJson:{main:'dist/one.js'}, expected:[]
+    }));
+    it('a generated main without source is reported', testGenerated({
+        name:'generated-main-without-source', rule:'main_file_exists', gitignore:'dist\n',
+        packageJson:{main:'dist/two.js'},
+        expected:[{warning:'packagejson_main_file_1_does_not_exists', params:['dist/two.js']}]
+    }));
+    it('a generated folder in "files" may not exist: its source is the src folder', testGenerated({
+        name:'generated-files-folder', rule:'files_in_package_json', gitignore:'dist\n',
+        packageJson:{files:['dist']}, expected:[]
+    }));
+    it('a generated folder in "files" with outDir in the tsconfig.json has the rootDir as source', testGenerated({
+        name:'generated-files-folder-by-tsconfig', rule:'files_in_package_json', gitignore:'build\n',
+        tsconfig:{compilerOptions:{rootDir:'src', outDir:'build'}},
+        packageJson:{files:['build']}, expected:[]
+    }));
+    it('a generated file in "files" without source makes the section invalid', testGenerated({
+        name:'generated-files-without-source', rule:'files_in_package_json', gitignore:'lib\n',
+        packageJson:{files:['lib/two.js']}, expected:[{warning:'invalid_files_section_in_package_json'}]
     }));
 });
 
