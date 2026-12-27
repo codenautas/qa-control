@@ -278,21 +278,23 @@ function normalizedPath(fileName){
 var SOURCE_DIRS = ['src'];
 
 /** extensión de la fuente TypeScript según la del archivo generado; sin extensión (como lo acepta node) es .ts */
-var TYPESCRIPT_SOURCE_EXTENSIONS = {'.js':'.ts', '.mjs':'.mts', '.cjs':'.cts', '':'.ts'};
+/** @type {Record<string, string[]>} */
+var TYPESCRIPT_SOURCE_EXTENSIONS = {'.js':['.ts', '.tsx'], '.mjs':['.mts'], '.cjs':['.cts'], '':['.ts', '.tsx']};
 
 /**
  * @param {string} fileName
- * @returns {string}
+ * @returns {string[]}
  */
-function typescriptSourceName(fileName){
+function typescriptSourceNames(fileName){
     var ext = Path.posix.extname(fileName);
-    if(!(ext in TYPESCRIPT_SOURCE_EXTENSIONS)) { return fileName; }
-    return fileName.slice(0, fileName.length - ext.length) + TYPESCRIPT_SOURCE_EXTENSIONS[ext];
+    if(!(ext in TYPESCRIPT_SOURCE_EXTENSIONS)) { return []; }
+    var base = fileName.slice(0, fileName.length - ext.length);
+    return TYPESCRIPT_SOURCE_EXTENSIONS[ext].map(function(sourceExt){ return base + sourceExt; });
 }
 
 /**
  * Las fuentes posibles de un archivo generado: primero según el outDir y el rootDir del tsconfig.json,
- * después cambiando su primera carpeta por cada una de SOURCE_DIRS. De cada una, el .ts y el mismo nombre.
+ * después cambiando su primera carpeta por cada una de SOURCE_DIRS. De cada una, el .ts, el .tsx y el mismo nombre.
  * @param {ProjectInfo} info
  * @param {string} fileName
  * @returns {string[]}
@@ -327,7 +329,7 @@ function generatedSourceCandidates(info, fileName){
     }
     /** @type {string[]} */
     var paths = [];
-    candidates.forEach(function(candidate){ paths.push(typescriptSourceName(candidate), candidate); });
+    candidates.forEach(function(candidate){ paths.push(...typescriptSourceNames(candidate), candidate); });
     return paths;
 }
 

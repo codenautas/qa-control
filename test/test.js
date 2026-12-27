@@ -2097,6 +2097,9 @@ describe('qa-control rules with generated files', function(){
             fs.copySync(Path.join(__dirname, 'fixtures', 'typescript-project'), tempDir);
             fs.writeFileSync(Path.join(tempDir, '.gitignore'), opts.gitignore);
             if(opts.tsconfig) { fs.writeJsonSync(Path.join(tempDir, 'tsconfig.json'), opts.tsconfig); }
+            Object.keys(opts.sources || {}).forEach(function(name){
+                fs.writeFileSync(Path.join(tempDir, name), opts.sources[name]);
+            });
             var packageJsonPath = Path.join(tempDir, 'package.json');
             fs.writeJsonSync(packageJsonPath, Object.assign(fs.readJsonSync(packageJsonPath), opts.packageJson));
             return qaControl.loadProject(tempDir).then(function(info){
@@ -2132,6 +2135,11 @@ describe('qa-control rules with generated files', function(){
     it('a generated main may not exist: its source is found in src', testGenerated({
         name:'generated-main', rule:'main_file_exists', gitignore:'dist\n',
         packageJson:{main:'dist/one.js'}, expected:[]
+    }));
+    it('a generated main may have a .tsx source', testGenerated({
+        name:'generated-main-from-tsx', rule:'main_file_exists', gitignore:'dist\n',
+        sources:{'src/three.tsx':'export const three = 3;\n'},
+        packageJson:{main:'dist/three.js'}, expected:[]
     }));
     it('a generated main without source is reported', testGenerated({
         name:'generated-main-without-source', rule:'main_file_exists', gitignore:'dist\n',
