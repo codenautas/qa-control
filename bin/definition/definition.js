@@ -534,6 +534,35 @@ module.exports = function(qaControl){
             }
         },
         rules:{
+            // en el CI, con los resultados de npm audit que deja el workflow; va primero para que no lo saltee
+            // una regla que corta el control
+            npm_audit:{
+                independent:true,
+                checks:[{
+                    warnings:function(info){
+                        if(!qaControl.inCi) { return []; }
+                        var results = qaControl.readNpmAuditResults(info.projectDir);
+                        if(results == null) {
+                            return [{warning:'lack_of_npm_audit_results_file_1', params:[qaControl.npmAuditResultsFileName], scoring:{dependencies:1}}];
+                        }
+                        var warns = [];
+                        if(qaControl.npmAuditLevels.indexOf(results.level) === -1) {
+                            warns.push({warning:'invalid_npm_audit_level_1', params:[String(results.level)], scoring:{dependencies:1}});
+                        }
+                        if(results.prod == null) {
+                            warns.push({warning:'npm_audit_results_not_available_in_section_1', params:['audit-prod'], scoring:{dependencies:1}});
+                        }
+                        if(results.all == null) {
+                            warns.push({warning:'npm_audit_results_not_available_in_section_1', params:['audit-all'], scoring:{dependencies:1}});
+                        }
+                        if(warns.length) { return warns; }
+                        if(qaControl.npmAuditExceedsLevel(results.prod, results.level)) {
+                            return [{warning:'vulnerable_dependencies_1', params:[qaControl.npmAuditText(results.prod, results.all)], scoring:{dependencies:1}}];
+                        }
+                        return [];
+                    }
+                }]
+            },
             exist_package_json:{
                 checks:[{
                     warnings:function(info){
@@ -838,7 +867,8 @@ module.exports = function(qaControl){
             qa_control_local_md:{
                 checks:[{
                     warnings:function(info){
-                        var generated = qaControl.generateQaControlLocalMd(info);
+                        // acá solo importan las dependencias, no la grilla de resultados
+                        var generated = qaControl.generateQaControlLocalMd(info, []);
                         if(generated.lackOfNodeModules) {
                             return [{warning:'lack_of_node_modules', scoring:{dependencies:1}}];
                         }

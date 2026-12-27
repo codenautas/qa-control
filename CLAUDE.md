@@ -104,13 +104,29 @@ _Hay que tratar de mantener actualizada esta sección_
 - En las reglas que exigen que exista un archivo (`start`, `main`, `files`), un archivo que el `.gitignore` de la raíz
   ignora es generado y puede no existir: se exige su fuente. Se busca según el `outDir` y el `rootDir` del
   `tsconfig.json`, o cambiando la primera carpeta (o la carpeta, si no tiene extensión) por `src`; como fuente vale el
-  `.ts` (`.js` → `.ts`, sin extensión → `.ts`) o el mismo nombre.
+  `.ts` o el `.tsx` (`.js` → `.ts` o `.tsx`, sin extensión → `.ts` o `.tsx`, `.mjs` → `.mts`, `.cjs` → `.cts`) o el
+  mismo nombre.
 - `appveyor.yml` debe ser igual al template (`appveyor.yml` de qa-control), seguido de `appveyor-postgres-sufix.yml`
   si `qa-control.gha.postgres` está definido (y no es `''` ni `'no'`). No se comparan los bloques propios del proyecto:
   cada uno empieza con una línea `# custom:` (que puede estar indentada) y sigue con las líneas de igual o mayor
   indentación (una línea `# custom:` sin indentar abarca hasta el final del archivo). `--fix` escribe el template solo
   si el archivo no tiene bloques `# custom:`.
 - Se comprueba que los archivos de traducción de `multilang` estén sincronizados con el `README.md`/`LEEME.md` principal.
+- Cada corrida escribe `qa-control-local.md` (ignorado por el `local-*` del `.gitignore`): el nombre del proyecto con sus
+  cucardas, la grilla "Results" y las cucardas de sus dependencias instaladas. En el CI, el workflow `qa-control.yaml`
+  lo agrega al resumen del run. En la grilla, "dev conventions" es `failure` si hay algún warning que no sea del audit.
+- Con `--in-ci`, la regla `npm_audit` lee `local-audit-results.txt`, que deja el workflow: cada sección empieza con un
+  renglón `{"section": "..."}`; `audit-level` (con `"value"`, el nivel del input `audit-level`) y `audit-prod` y
+  `audit-all`, seguidas de la salida de `npm audit --json` con `--omit=dev` y sin él:
+  - `vulnerable_dependencies_1` si hay vulnerabilidades de producción del nivel o más graves.
+  - `lack_of_npm_audit_results_file_1` si falta el archivo, `invalid_npm_audit_level_1` si el nivel falta o no es
+    uno de los de npm audit, y `npm_audit_results_not_available_in_section_1` si una sección falta o no tiene
+    resultados (por ejemplo, porque npm audit no pudo hacer el control).
+  - La grilla muestra el resumen, por ejemplo `3 vulnerabilities (1 low, 2 moderate); dev adds 9 high, 2 critical`
+    (de dev, solo las severidades más graves que la mayor de producción), con `failure: ` adelante si hay
+    `vulnerable_dependencies_1`. Si hay cualquier vulnerabilidad se escribe la anotación `::warning` de GitHub Actions.
+  - Es una regla `independent`: sus warnings no cuentan para `cant_continue`, así una vulnerabilidad no corta el
+    control de las convenciones.
 
 ### 8. GitHub Actions (`qa-control.gha`)
 - `"skip"`: no se controlan los workflows.

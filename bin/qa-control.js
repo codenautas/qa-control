@@ -34,6 +34,10 @@ qaControl.msgs={
         cucardas_block_differs: 'the cucardas block differs from the expected one (order, extra lines or format)',
         lack_of_node_modules: 'lack of node_modules: the dependencies are not installed',
         dependency_1_not_installed: 'the dependency "$1" is not installed in node_modules',
+        vulnerable_dependencies_1: 'vulnerable dependencies: $1',
+        lack_of_npm_audit_results_file_1: 'lack of the npm audit results file "$1"',
+        invalid_npm_audit_level_1: 'invalid npm audit level "$1"',
+        npm_audit_results_not_available_in_section_1: 'there are no npm audit results in the section "$1"',
         lack_of_mandatory_line_1_in_file_2: 'lack of mandatory line $1 in file $2',
         file_1_does_not_match_custom_2: '$1 does not match the custom $2',
         using_normal_promise_in_file_1: 'normal Promise(s) used in "$1"',
@@ -96,6 +100,10 @@ qaControl.msgs={
         cucardas_block_differs: 'el bloque de cucardas difiere del esperado (orden, líneas sobrantes o formato)',
         lack_of_node_modules: 'falta node_modules: las dependencias no están instaladas',
         dependency_1_not_installed: 'la dependencia "$1" no está instalada en node_modules',
+        vulnerable_dependencies_1: 'dependencias vulnerables: $1',
+        lack_of_npm_audit_results_file_1: 'falta el archivo de resultados de npm audit "$1"',
+        invalid_npm_audit_level_1: 'nivel de npm audit inválido "$1"',
+        npm_audit_results_not_available_in_section_1: 'no hay resultados de npm audit en la sección "$1"',
         lack_of_mandatory_line_1_in_file_2: 'falta la linea obligatoria $1 en el archivo $2',
         file_1_does_not_match_custom_2: '$1 no respeta la custombre $2',
         repository_name_not_found: 'packageJson.repository no tiene el formato /{[-a-zA-Z0-9_.]+}\/[-a-zA-Z0-9_.]+/',
@@ -421,17 +429,179 @@ function qaControlMdSection(title, entries) {
 
 qaControl.qaControlLocalMdName = 'qa-control-local.md';
 
-// en el CI, el workflow reemplaza este renglón por la tabla de resultados de los controles
-qaControl.resultsPlaceholder = '<!-- qa-control results -->';
+/**
+ * @typedef {'info'|'low'|'moderate'|'high'|'critical'} NpmAuditSeverity
+ * @typedef {Record<NpmAuditSeverity, number>} NpmAuditCounts
+ * @typedef {{level:string|null, prod:NpmAuditCounts|null, all:NpmAuditCounts|null}} NpmAuditResults
+ */
 
-// arma qa-control-local.md: el nombre del proyecto con sus cucardas y las de sus dependencias instaladas
+/** @type {NpmAuditSeverity[]} */
+qaControl.npmAuditSeverities = ['info', 'low', 'moderate', 'high', 'critical'];
+
+// los valores de --audit-level de npm audit
+qaControl.npmAuditLevels = ['info', 'low', 'moderate', 'high', 'critical', 'none'];
+
+// lo escribe el workflow de CI: cada sección empieza con un renglón {"section": "..."} (en un solo renglón);
+// la de audit-level tiene además "value" y las de audit-prod y audit-all siguen con la salida de
+// npm audit --json, con --omit=dev y sin él
+qaControl.npmAuditResultsFileName = 'local-audit-results.txt';
+
+qaControl.npmAuditWarnings = [
+    'vulnerable_dependencies_1',
+    'lack_of_npm_audit_results_file_1',
+    'invalid_npm_audit_level_1',
+    'npm_audit_results_not_available_in_section_1'
+];
+
+/**
+ * @param {string} line
+ * @returns {{section:string, value?:unknown}|null}
+ */
+function npmAuditSectionMarker(line) {
+    if(!line.startsWith('{"section"')) { return null; }
+    var marker;
+    try {
+        marker = JSON.parse(line);
+    } catch(err) {
+        // no es un marcador: queda como contenido de la sección y, si la rompe, se informa que no tiene resultados
+        return null;
+    }
+    return typeof marker?.section === 'string' ? marker : null;
+}
+
+// las cantidades por severidad de la salida de npm audit --json; null si no tiene resultados
+// (por ejemplo, si npm audit no pudo hacer el control): eso lo informa la regla npm_audit
+/**
+ * @param {string[]|undefined} lines
+ * @returns {NpmAuditCounts|null}
+ */
+function npmAuditCountsOf(lines) {
+    if(lines == null) { return null; }
+    var audit;
+    try {
+        audit = JSON.parse(lines.join('\n'));
+    } catch(err) {
+        return null;
+    }
+    var counts = audit?.metadata?.vulnerabilities;
+    return counts != null && typeof counts === 'object' ? counts : null;
+}
+
+// null si no existe el archivo
+/**
+ * @param {string} projectDir
+ * @returns {NpmAuditResults|null}
+ */
+qaControl.readNpmAuditResults = function readNpmAuditResults(projectDir) {
+    var path = Path.join(projectDir, qaControl.npmAuditResultsFileName);
+    if(!fs.existsSync(path)) { return null; }
+    /** @type {Record<string, {marker:{section:string, value?:unknown}, lines:string[]}>} */
+    var sections = {};
+    var current = null;
+    fs.readFileSync(path, 'utf8').split(/\r?\n/).forEach(function(line){
+        var marker = npmAuditSectionMarker(line);
+        if(marker) {
+            current = {marker:marker, lines:[]};
+            sections[marker.section] = current;
+        } else if(current) {
+            current.lines.push(line);
+        }
+    });
+    var level = sections['audit-level']?.marker.value;
+    return {
+        level: typeof level === 'string' ? level : null,
+        prod: npmAuditCountsOf(sections['audit-prod']?.lines),
+        all: npmAuditCountsOf(sections['audit-all']?.lines)
+    };
+};
+
+/**
+ * @param {NpmAuditCounts} counts
+ * @param {NpmAuditSeverity[]} severities
+ * @returns {string}
+ */
+function npmAuditCountsList(counts, severities) {
+    return severities.map(function(severity){ return counts[severity]+' '+severity; }).join(', ');
+}
+
+// como el resumen de npm audit: "0 vulnerabilities", "7 moderate severity vulnerabilities" o
+// "16 vulnerabilities (2 low, 3 moderate, 9 high, 2 critical)" para las de producción, seguido de
+// "; dev adds 9 high, 2 critical" con las severidades de dev más graves que la mayor de producción
+/**
+ * @param {NpmAuditCounts} prod
+ * @param {NpmAuditCounts} all
+ * @returns {string}
+ */
+qaControl.npmAuditText = function npmAuditText(prod, all) {
+    var severities = qaControl.npmAuditSeverities;
+    var present = severities.filter(function(severity){ return prod[severity] > 0; });
+    var total = present.reduce(function(sum, severity){ return sum + prod[severity]; }, 0);
+    var text;
+    if(present.length === 0) {
+        text = '0 vulnerabilities';
+    } else if(present.length === 1) {
+        text = total+' '+present[0]+' severity '+(total === 1 ? 'vulnerability' : 'vulnerabilities');
+    } else {
+        text = total+' vulnerabilities ('+npmAuditCountsList(prod, present)+')';
+    }
+    var maxProd = severities.reduce(function(max, severity, index){ return prod[severity] > 0 ? index : max; }, -1);
+    var devAdds = severities.slice(maxProd + 1).filter(function(severity){ return all[severity] > 0; });
+    return text + (devAdds.length ? '; dev adds '+npmAuditCountsList(all, devAdds) : '');
+};
+
+/**
+ * @param {NpmAuditCounts} prod
+ * @param {string} level
+ * @returns {boolean}
+ */
+qaControl.npmAuditExceedsLevel = function npmAuditExceedsLevel(prod, level) {
+    var levelIndex = qaControl.npmAuditSeverities.indexOf(/** @type {NpmAuditSeverity} */ (level));
+    if(levelIndex === -1) { return false; }
+    return qaControl.npmAuditSeverities.slice(levelIndex).some(function(severity){ return prod[severity] > 0; });
+};
+
+// la grilla de resultados de los controles: el de npm audit (solo en el CI) y el de las convenciones
+/**
+ * @param {ProjectInfo} info
+ * @param {Warning[]} warns
+ * @returns {string}
+ */
+qaControl.resultsSection = function resultsSection(info, warns) {
+    var ids = warns.map(function(warn){ return warn.warning; });
+    var rows = [];
+    if(qaControl.inCi) {
+        var results = qaControl.readNpmAuditResults(info.projectDir);
+        var auditResult = results?.prod == null || results?.all == null ? 'npm audit gave no results'
+            : (ids.indexOf('vulnerable_dependencies_1') !== -1 ? 'failure: ' : '')+qaControl.npmAuditText(results.prod, results.all);
+        rows.push('| vulnerable dependencies (npm audit, level '+(results?.level ?? 'unknown')+') | '+auditResult+' |\n');
+    }
+    var conventionsFailed = ids.some(function(id){ return qaControl.npmAuditWarnings.indexOf(id) === -1; });
+    rows.push('| dev conventions (qa-control) | '+(conventionsFailed ? 'failure' : 'success')+' |\n');
+    return '### Results\n\n| Control | Status |\n| --- | :---: |\n'+rows.join('');
+};
+
+// en el CI, el aviso de GitHub Actions cuando hay vulnerabilidades, de producción o de dev
+/**
+ * @param {string} projectDir
+ * @returns {string|null}
+ */
+qaControl.npmAuditAnnotation = function npmAuditAnnotation(projectDir) {
+    var results = qaControl.readNpmAuditResults(projectDir);
+    if(results?.prod == null || results?.all == null) { return null; }
+    var all = results.all;
+    if(!qaControl.npmAuditSeverities.some(function(severity){ return all[severity] > 0; })) { return null; }
+    return '::warning title=Vulnerable dependencies::'+qaControl.npmAuditText(results.prod, all);
+};
+
+// arma qa-control-local.md: el nombre del proyecto con sus cucardas, la grilla de resultados y las cucardas de sus dependencias instaladas
 // (dependencies, no devDependencies) a cualquier profundidad. En la primera sección van las que tienen la
 // cucarda qa-control y en la segunda las directas que no la tienen.
 /**
  * @param {ProjectInfo} info
+ * @param {Warning[]} warns
  * @returns {{content:string, notInstalled:string[], lackOfNodeModules:boolean}}
  */
-qaControl.generateQaControlLocalMd = function generateQaControlLocalMd(info) {
+qaControl.generateQaControlLocalMd = function generateQaControlLocalMd(info, warns) {
     var projectDir = info.projectDir;
     var dependencies = Object.keys(info.packageJson.dependencies || {});
     var devDependencies = Object.keys(info.packageJson.devDependencies || {});
@@ -470,7 +640,7 @@ qaControl.generateQaControlLocalMd = function generateQaControlLocalMd(info) {
     return {
         content: '# '+info.packageJson.name+'\n'
             +(ownCucardas.length ? '\n'+ownCucardas.join(' ')+'\n' : '')
-            +'\n'+qaControl.resultsPlaceholder+'\n'
+            +'\n'+qaControl.resultsSection(info, warns)
             +qaControlMdSection('Dependencies under qa-control', underQaControl)
             +qaControlMdSection('Direct dependencies out of qa-control', directOutOfQaControl)
             +qaControlMdSection('Dev dependencies', devDependenciesEntries),
@@ -529,10 +699,11 @@ function visitInstalledDependencies(directNames, projectDir, notInstalled) {
 // sin node_modules no se escribe: no hay de dónde tomar las cucardas de las dependencias
 /**
  * @param {ProjectInfo} info
+ * @param {Warning[]} warns
  */
-qaControl.writeQaControlLocalMd = function writeQaControlLocalMd(info) {
+qaControl.writeQaControlLocalMd = function writeQaControlLocalMd(info, warns) {
     if(!info.packageJson) { return; }
-    var generated = qaControl.generateQaControlLocalMd(info);
+    var generated = qaControl.generateQaControlLocalMd(info, warns);
     if(generated.lackOfNodeModules) { return; }
     fs.writeFileSync(Path.join(info.projectDir, qaControl.qaControlLocalMdName), qaControl.fixEOL(generated.content), 'utf8');
 };
@@ -583,6 +754,7 @@ qaControl.deletes = 'ask';
 qaControl.codes = false;
 qaControl.cucardas_always = false;
 qaControl.repoIs = null;
+qaControl.inCi = false;
 qaControl.definition = require("./definition/definition.js")(qaControl);
 
 qaControl.lang = process.env.qa_control_lang || 'en';
@@ -869,7 +1041,7 @@ qaControl.controlInfo=function controlInfo(info, opts){
                         throw new Error("ruleIsAborting");
                     }
                 }
-                info.warningCount += activeWarnings.length;
+                if(!rule.independent) { info.warningCount += activeWarnings.length; }
                 return resultWarnings;
             });
         });
@@ -1020,6 +1192,7 @@ qaControl.controlProject=function controlProject(projectDir, opts){
     qaControl.cucardas_always = opts && opts.cucardas;
     qaControl.repoIs = (opts && opts.repoIs) || null;
     qaControl.deletes = (opts && opts.deletes) || 'ask';
+    qaControl.inCi = (opts && opts.inCi) || false;
     /** @type {ProjectInfo|null} */
     var lastInfo = null;
     function detect(){
@@ -1048,7 +1221,11 @@ qaControl.controlProject=function controlProject(projectDir, opts){
             });
         });
     }).then(function(warns){
-        if(lastInfo) { qaControl.writeQaControlLocalMd(lastInfo); }
+        if(lastInfo) { qaControl.writeQaControlLocalMd(lastInfo, warns); }
+        if(qaControl.inCi) {
+            var annotation = qaControl.npmAuditAnnotation(projectDir);
+            if(annotation) { process.stdout.write(annotation+'\n'); }
+        }
         return warns;
     });
 };

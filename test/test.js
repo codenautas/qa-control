@@ -996,6 +996,10 @@ describe('qa-control main', function(){
                                       +'el bloque de cucardas difiere del esperado (orden, líneas sobrantes o formato)\n'
                                       +'falta node_modules: las dependencias no están instaladas\n'
                                       +'la dependencia "param1" no está instalada en node_modules\n'
+                                      +'dependencias vulnerables: param1\n'
+                                      +'falta el archivo de resultados de npm audit "param1"\n'
+                                      +'nivel de npm audit inválido "param1"\n'
+                                      +'no hay resultados de npm audit en la sección "param1"\n'
                                       +'falta la linea obligatoria param1 en el archivo param2\n'
                                       +'param1 no respeta la custombre param2\n'
                                       +'packageJson.repository no tiene el formato /{[-a-zA-Z0-9_.]+}/[-a-zA-Z0-9_.]+/\n'
@@ -1058,6 +1062,10 @@ describe('qa-control main', function(){
                                        +'the cucardas block differs from the expected one (order, extra lines or format)\n'
                                        +'lack of node_modules: the dependencies are not installed\n'
                                        +'the dependency "param1" is not installed in node_modules\n'
+                                       +'vulnerable dependencies: param1\n'
+                                       +'lack of the npm audit results file "param1"\n'
+                                       +'invalid npm audit level "param1"\n'
+                                       +'there are no npm audit results in the section "param1"\n'
                                        +'lack of mandatory line param1 in file param2\n'
                                        +'param1 does not match the custom param2\n'
                                        +'normal Promise(s) used in "param1"\n'
@@ -1527,8 +1535,13 @@ describe('qa-control --fix', function(){
             var end = lines.indexOf('', start);
             return lines.slice(start+1, end).join(' ');
         }
-        function heading(tempDir){
-            return '# stable-project\n\n'+ownCucardas(tempDir)+'\n\n<!-- qa-control results -->\n';
+        function resultsGrid(conventions, audit){
+            return '### Results\n\n| Control | Status |\n| --- | :---: |\n'
+                +(audit ? '| vulnerable dependencies (npm audit, level '+audit.level+') | '+audit.result+' |\n' : '')
+                +'| dev conventions (qa-control) | '+conventions+' |\n';
+        }
+        function heading(tempDir, conventions, audit){
+            return '# stable-project\n\n'+ownCucardas(tempDir)+'\n\n'+resultsGrid(conventions, audit);
         }
         var dependenciesSections =
             '\n## Dependencies under qa-control\n\n| package | badges |\n|---|---|\n'
@@ -1553,8 +1566,8 @@ describe('qa-control --fix', function(){
         it('generates the content from the own cucardas and the installed dependencies', function(){
             var tempDir = prepare('local-md-generate');
             return qaControl.loadProject(tempDir).then(function(info){
-                var generated = qaControl.generateQaControlLocalMd(info);
-                expect(generated.content).to.eql(heading(tempDir)+dependenciesSections);
+                var generated = qaControl.generateQaControlLocalMd(info, []);
+                expect(generated.content).to.eql(heading(tempDir, 'success')+dependenciesSections);
                 expect(generated.notInstalled).to.eql(['missing']);
                 expect(generated.lackOfNodeModules).to.be(false);
             });
@@ -1562,14 +1575,14 @@ describe('qa-control --fix', function(){
         it('a run writes qa-control-local.md and reports the dependencies not installed', function(){
             var tempDir = prepare('local-md-write');
             return qaControl.controlProject(tempDir, {}).then(function(warnings){
-                expect(fs.readFileSync(localMdPath(tempDir), 'utf8')).to.eql(qaControl.fixEOL(heading(tempDir)+dependenciesSections));
+                expect(fs.readFileSync(localMdPath(tempDir), 'utf8')).to.eql(qaControl.fixEOL(heading(tempDir, 'failure')+dependenciesSections));
                 expect(dependencyWarnings(warnings)).to.eql([{warning:'dependency_1_not_installed', params:['missing']}]);
             });
         });
         it('a run with --fix also writes qa-control-local.md', function(){
             var tempDir = prepare('local-md-write-fix');
             return qaControl.controlProject(tempDir, {fix:true, deletes:'no'}).then(function(){
-                expect(fs.readFileSync(localMdPath(tempDir), 'utf8')).to.eql(qaControl.fixEOL(heading(tempDir)+dependenciesSections));
+                expect(fs.readFileSync(localMdPath(tempDir), 'utf8')).to.eql(qaControl.fixEOL(heading(tempDir, 'failure')+dependenciesSections));
             });
         });
         it('without node_modules reports it and does not write qa-control-local.md', function(){
@@ -1608,8 +1621,112 @@ describe('qa-control --fix', function(){
         it('a project without dependencies writes qa-control-local.md without node_modules', function(){
             var tempDir = prepare('local-md-without-dependencies', {dependencies:{}, devDependencies:{}, withoutNodeModules:true});
             return qaControl.controlProject(tempDir, {}).then(function(warnings){
-                expect(fs.readFileSync(localMdPath(tempDir), 'utf8')).to.eql(qaControl.fixEOL(heading(tempDir)));
+                expect(fs.readFileSync(localMdPath(tempDir), 'utf8')).to.eql(qaControl.fixEOL(heading(tempDir, 'failure')));
                 expect(dependencyWarnings(warnings)).to.eql([]);
+            });
+        });
+        describe('npm audit (--in-ci)', function(){
+            function auditJson(counts){
+                return JSON.stringify({auditReportVersion:2, vulnerabilities:{}, metadata:{
+                    vulnerabilities:Object.assign({info:0, low:0, moderate:0, high:0, critical:0}, counts)
+                }}, null, 2)+'\n';
+            }
+            // como lo escribe el workflow: un renglón marcador por sección; una sección null no se escribe
+            function writeAuditResults(tempDir, sections){
+                var content = '';
+                if(sections.level != null) { content += '{"section": "audit-level", "value": "'+sections.level+'"}\n'; }
+                if(sections.prod != null) { content += '{"section": "audit-prod"}\n'+sections.prod; }
+                if(sections.all != null) { content += '{"section": "audit-all"}\n'+sections.all; }
+                fs.writeFileSync(Path.join(tempDir, 'local-audit-results.txt'), content, 'utf8');
+            }
+            function testAuditText(prod, all, expected){
+                return function(){
+                    expect(qaControl.npmAuditText(Object.assign({info:0, low:0, moderate:0, high:0, critical:0}, prod),
+                        Object.assign({info:0, low:0, moderate:0, high:0, critical:0}, all))).to.eql(expected);
+                };
+            }
+            function testAuditRule(opts){
+                return function(){
+                    var tempDir = prepare(opts.name, {dependencies:{}, devDependencies:{}, withoutNodeModules:true});
+                    if(opts.sections) { writeAuditResults(tempDir, opts.sections); }
+                    qaControl.inCi = opts.inCi !== false;
+                    var rule = qaControl.definition.rules.npm_audit.checks[0].warnings;
+                    return qaControl.loadProject(tempDir).then(function(info){
+                        expect(stripScoring(rule(info))).to.eql(opts.expected);
+                    });
+                };
+            }
+            afterEach(function(){
+                qaControl.inCi = false;
+            });
+            it('text without vulnerabilities', testAuditText({}, {}, '0 vulnerabilities'));
+            it('text with one severity', testAuditText({moderate:7}, {moderate:7}, '7 moderate severity vulnerabilities'));
+            it('text with one vulnerability', testAuditText({high:1}, {high:1}, '1 high severity vulnerability'));
+            it('text with several severities', testAuditText({low:2, moderate:3, high:9, critical:2}, {low:2, moderate:3, high:9, critical:2},
+                '16 vulnerabilities (2 low, 3 moderate, 9 high, 2 critical)'));
+            it('text with more severe vulnerabilities in dev', testAuditText({low:1, moderate:2}, {low:4, moderate:6, high:9, critical:2},
+                '3 vulnerabilities (1 low, 2 moderate); dev adds 9 high, 2 critical'));
+            it('text with vulnerabilities only in dev', testAuditText({}, {moderate:2}, '0 vulnerabilities; dev adds 2 moderate'));
+            it('text without more severe vulnerabilities in dev', testAuditText({high:1}, {low:5, high:3}, '1 high severity vulnerability'));
+            it('out of the CI the rule does not read the npm audit results', testAuditRule({
+                name:'audit-out-of-ci', inCi:false, expected:[]
+            }));
+            it('in the CI the npm audit results file must exist', testAuditRule({
+                name:'audit-without-file',
+                expected:[{warning:'lack_of_npm_audit_results_file_1', params:['local-audit-results.txt']}]
+            }));
+            it('in the CI each section must have npm audit results', testAuditRule({
+                name:'audit-without-results', sections:{level:'high', prod:auditJson({}), all:'{\n  "error": {"code": "ENOAUDIT"}\n}\n'},
+                expected:[{warning:'npm_audit_results_not_available_in_section_1', params:['audit-all']}]
+            }));
+            it('in the CI the audit level must be valid', testAuditRule({
+                name:'audit-invalid-level', sections:{level:'severe', prod:auditJson({}), all:auditJson({})},
+                expected:[{warning:'invalid_npm_audit_level_1', params:['severe']}]
+            }));
+            it('in the CI the audit level must exist', testAuditRule({
+                name:'audit-without-level', sections:{prod:auditJson({}), all:auditJson({})},
+                expected:[{warning:'invalid_npm_audit_level_1', params:['null']}]
+            }));
+            it('production vulnerabilities of the level are a warning', testAuditRule({
+                name:'audit-level-reached', sections:{level:'high', prod:auditJson({low:1, high:2}), all:auditJson({low:1, high:2, critical:1})},
+                expected:[{warning:'vulnerable_dependencies_1', params:['3 vulnerabilities (1 low, 2 high); dev adds 1 critical']}]
+            }));
+            it('production vulnerabilities under the level are not a warning', testAuditRule({
+                name:'audit-under-level', sections:{level:'high', prod:auditJson({moderate:2}), all:auditJson({moderate:2, critical:1})},
+                expected:[]
+            }));
+            it('the audit level comes from the results file', testAuditRule({
+                name:'audit-other-level', sections:{level:'moderate', prod:auditJson({moderate:2}), all:auditJson({moderate:2})},
+                expected:[{warning:'vulnerable_dependencies_1', params:['2 moderate severity vulnerabilities']}]
+            }));
+            it('in the CI qa-control-local.md has the npm audit result', function(){
+                var tempDir = prepare('audit-local-md', {dependencies:{}, devDependencies:{}, withoutNodeModules:true});
+                writeAuditResults(tempDir, {level:'high', prod:auditJson({critical:1}), all:auditJson({critical:1})});
+                return qaControl.controlProject(tempDir, {inCi:true}).then(function(warnings){
+                    // las vulnerabilidades no cortan el control de las convenciones (no hay cant_continue)
+                    expect(stripScoring(warnings)).to.eql([
+                        {warning:'vulnerable_dependencies_1', params:['1 critical severity vulnerability']},
+                        {warning:'lack_of_qa_control_in_dev_dependencies'}
+                    ]);
+                    expect(fs.readFileSync(localMdPath(tempDir), 'utf8')).to.eql(
+                        qaControl.fixEOL(heading(tempDir, 'failure', {level:'high', result:'failure: 1 critical severity vulnerability'}))
+                    );
+                });
+            });
+            it('in the CI qa-control-local.md tells when there are no npm audit results', function(){
+                var tempDir = prepare('audit-local-md-without-results', {dependencies:{}, devDependencies:{}, withoutNodeModules:true});
+                return qaControl.controlProject(tempDir, {inCi:true}).then(function(){
+                    expect(fs.readFileSync(localMdPath(tempDir), 'utf8')).to.eql(
+                        qaControl.fixEOL(heading(tempDir, 'failure', {level:'unknown', result:'npm audit gave no results'}))
+                    );
+                });
+            });
+            it('the annotation is written with any vulnerability, of production or dev', function(){
+                var tempDir = prepare('audit-annotation', {dependencies:{}, devDependencies:{}, withoutNodeModules:true});
+                writeAuditResults(tempDir, {level:'high', prod:auditJson({}), all:auditJson({low:1})});
+                expect(qaControl.npmAuditAnnotation(tempDir)).to.eql('::warning title=Vulnerable dependencies::0 vulnerabilities; dev adds 1 low');
+                writeAuditResults(tempDir, {level:'high', prod:auditJson({}), all:auditJson({})});
+                expect(qaControl.npmAuditAnnotation(tempDir)).to.eql(null);
             });
         });
     });

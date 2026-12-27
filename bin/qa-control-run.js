@@ -19,7 +19,7 @@ program
     .option('--codes', 'Prefix each warning with its internal code (usable in qa-control.silenced)')
     .option('--add-to-silenced', 'Add every active warning code to qa-control.silenced in package.json')
     .option('--repo-is <owner_or_org/repo>', 'Expected GitHub repository (owner_or_org/repo)')
-    .option('--in-ci', 'Running in CI')
+    .option('--in-ci', 'Running in CI (reads the npm audit results left by the workflow)')
     .parse(process.argv);
 
 var opts = program.opts();

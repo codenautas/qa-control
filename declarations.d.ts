@@ -79,6 +79,8 @@ interface QARule {
     checks: QACheck[];
     couldBail?: boolean;
     eclipsers?: string[];
+    /** sus warnings no cuentan para cant_continue: la regla no depende de las demás ni las corta */
+    independent?: true;
     mandatory?: boolean;
     mustAbort?: true;
 }
